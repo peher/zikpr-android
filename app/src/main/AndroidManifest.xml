@@ -25,7 +25,7 @@
             android:resource="@xml/automotive_app_desc" />
         <meta-data
             android:name="com.google.android.gms.car.notification.SmallIcon"
-            android:resource="@drawable/ic_zikpr_music" />
+            android:resource="@drawable/ic_car_notification" />
 
         <activity
             android:name=".MainActivity"
@@ -48,6 +48,11 @@
                 <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
+
+        <provider
+            android:name=".playback.ZikprArtworkProvider"
+            android:authorities="${applicationId}.artwork"
+            android:exported="true" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

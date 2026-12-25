@@ -5,14 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.RectF
 import android.net.Uri
 import android.os.Bundle
 import androidx.annotation.OptIn
-import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -318,15 +313,12 @@ class ZikprMediaLibraryService : MediaLibraryService() {
         }
     }
 
-    private fun resUri(drawableResId: Int): Uri =
-        Uri.parse("android.resource://$packageName/$drawableResId")
-
     private fun rootCategoryItems(): ImmutableList<MediaItem> = ImmutableList.of(
         MediaItemMapper.folderItem(
             mediaId = MediaIds.CAT_MIXES,
             title = "Mix 1 clic",
             subtitle = "Lecture aléatoire, ambiances & nouveautés",
-            artworkUri = resUri(R.drawable.ic_shuffle_mix),
+            artworkUri = ZikprArtworkProvider.iconUri("ic_shuffle_mix"),
             browsableStyleGrid = false,
             playableStyleGrid = false
         ),
@@ -334,33 +326,33 @@ class ZikprMediaLibraryService : MediaLibraryService() {
             mediaId = MediaIds.CAT_NEW_ALBUMS,
             title = "Nouveaux albums",
             subtitle = "Derniers ajouts à zikPR",
-            artworkUri = resUri(R.drawable.ic_album_disc),
+            artworkUri = ZikprArtworkProvider.iconUri("ic_album_disc"),
             browsableStyleGrid = true
         ),
         MediaItemMapper.folderItem(
             mediaId = MediaIds.CAT_ALBUMS,
             title = "Albums",
             subtitle = "Parcourir tous les albums",
-            artworkUri = resUri(R.drawable.ic_album_disc),
+            artworkUri = ZikprArtworkProvider.iconUri("ic_album_disc"),
             browsableStyleGrid = true
         ),
         MediaItemMapper.folderItem(
             mediaId = MediaIds.CAT_ARTISTS,
             title = "Artistes",
             subtitle = "Tous les artistes",
-            artworkUri = resUri(R.drawable.ic_artist_person)
+            artworkUri = ZikprArtworkProvider.iconUri("ic_artist_person")
         ),
         MediaItemMapper.folderItem(
             mediaId = MediaIds.CAT_PLAYLISTS,
             title = "Playlists",
             subtitle = "Playlists personnelles & smart",
-            artworkUri = resUri(R.drawable.ic_playlist_queue)
+            artworkUri = ZikprArtworkProvider.iconUri("ic_playlist_queue")
         ),
         MediaItemMapper.folderItem(
             mediaId = MediaIds.CAT_LIBRARY,
             title = "Favoris & Hors-ligne",
             subtitle = "Favoris ♥, récents & téléchargements",
-            artworkUri = resUri(R.drawable.ic_library_folder)
+            artworkUri = ZikprArtworkProvider.iconUri("ic_library_folder")
         )
     )
 
@@ -421,7 +413,7 @@ class ZikprMediaLibraryService : MediaLibraryService() {
                             mediaId = MediaIds.LIB_OFFLINE,
                             title = "Titres hors-ligne (${container.offlineCache.state.value.tracks.size})",
                             subtitle = "Connectez-vous sur mobile pour tout le catalogue",
-                            artworkUri = resUri(R.drawable.ic_library_folder)
+                            artworkUri = ZikprArtworkProvider.iconUri("ic_library_folder")
                         )
                     ),
                     null
@@ -447,7 +439,7 @@ class ZikprMediaLibraryService : MediaLibraryService() {
                             mediaId = "${MediaIds.PREFIX_PLAY_MIX}$kind",
                             title = pair.first,
                             subtitle = pair.second,
-                            artworkUri = resUri(R.drawable.ic_shuffle_mix),
+                            artworkUri = ZikprArtworkProvider.iconUri("ic_shuffle_mix"),
                             isPlayable = true,
                             isBrowsable = false,
                             mediaType = MediaMetadata.MEDIA_TYPE_MUSIC
@@ -476,7 +468,7 @@ class ZikprMediaLibraryService : MediaLibraryService() {
 
                 parentId == MediaIds.CAT_PLAYLISTS -> {
                     val pls = container.api.getPlaylists()
-                    val icon = resUri(R.drawable.ic_playlist_queue)
+                    val icon = ZikprArtworkProvider.iconUri("ic_playlist_queue")
                     val items = pls.map { MediaItemMapper.playlistToFolder(it, icon) }
                     LibraryResult.ofItemList(ImmutableList.copyOf(items), null)
                 }
@@ -488,7 +480,7 @@ class ZikprMediaLibraryService : MediaLibraryService() {
                             mediaId = "${MediaIds.PREFIX_PLAY_MIX}favorites",
                             title = "▶ Lire les favoris (aléatoire)",
                             subtitle = "Lancement direct",
-                            artworkUri = resUri(R.drawable.ic_heart_filled),
+                            artworkUri = ZikprArtworkProvider.iconUri("ic_heart_filled"),
                             isPlayable = true,
                             isBrowsable = false,
                             mediaType = MediaMetadata.MEDIA_TYPE_MUSIC
@@ -497,7 +489,7 @@ class ZikprMediaLibraryService : MediaLibraryService() {
                             mediaId = MediaIds.PLAY_OFFLINE_ALL,
                             title = "▶ Lire tout le hors-ligne ($offlineCount)",
                             subtitle = "Sans consommation data",
-                            artworkUri = resUri(R.drawable.ic_zikpr_music),
+                            artworkUri = ZikprArtworkProvider.iconUri("ic_zikpr_music"),
                             isPlayable = true,
                             isBrowsable = false,
                             mediaType = MediaMetadata.MEDIA_TYPE_MUSIC
@@ -505,23 +497,23 @@ class ZikprMediaLibraryService : MediaLibraryService() {
                         MediaItemMapper.folderItem(
                             mediaId = MediaIds.LIB_FAV_TRACKS,
                             title = "Titres favoris ♥",
-                            artworkUri = resUri(R.drawable.ic_heart_filled)
+                            artworkUri = ZikprArtworkProvider.iconUri("ic_heart_filled")
                         ),
                         MediaItemMapper.folderItem(
                             mediaId = MediaIds.LIB_FAV_ALBUMS,
                             title = "Albums favoris ♥",
-                            artworkUri = resUri(R.drawable.ic_album_disc),
+                            artworkUri = ZikprArtworkProvider.iconUri("ic_album_disc"),
                             browsableStyleGrid = true
                         ),
                         MediaItemMapper.folderItem(
                             mediaId = MediaIds.LIB_RECENT,
                             title = "Écoutés récemment",
-                            artworkUri = resUri(R.drawable.ic_library_folder)
+                            artworkUri = ZikprArtworkProvider.iconUri("ic_library_folder")
                         ),
                         MediaItemMapper.folderItem(
                             mediaId = MediaIds.LIB_OFFLINE,
                             title = "Titres hors-ligne ($offlineCount)",
-                            artworkUri = resUri(R.drawable.ic_library_folder)
+                            artworkUri = ZikprArtworkProvider.iconUri("ic_library_folder")
                         )
                     )
                     LibraryResult.ofItemList(items, null)
@@ -774,7 +766,7 @@ class ZikprMediaLibraryService : MediaLibraryService() {
             val rootItem = MediaItemMapper.folderItem(
                 mediaId = rootId,
                 title = "zikPR",
-                artworkUri = resUri(R.drawable.ic_zikpr_music),
+                artworkUri = ZikprArtworkProvider.iconUri("ic_zikpr_music"),
                 browsableStyleGrid = false,
                 playableStyleGrid = false
             )
@@ -968,8 +960,8 @@ private class OfflineAwareDataSource(
 }
 
 /**
- * Charge les pochettes via OkHttp (Bearer token), le cache hors-ligne ou les icônes vectorielles
- * pour les dossiers Android Auto et notifications média.
+ * Charge les pochettes via ZikprArtworkProvider (ContentProvider + cache disque),
+ * OkHttp authentifié ou tags ID3, en limitant la taille mémoire pour Android Auto.
  */
 @OptIn(UnstableApi::class)
 private class ZikprBitmapLoader(
@@ -982,50 +974,53 @@ private class ZikprBitmapLoader(
         mimeType.startsWith("image/", ignoreCase = true)
 
     override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> = scope.future(Dispatchers.IO) {
-        BitmapFactory.decodeByteArray(data, 0, data.size)
+        ZikprArtworkProvider.decodeSampledBitmap(data, maxDim = 600)
             ?: throw IOException("Impossible de décoder l'image")
     }
 
     override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> = scope.future(Dispatchers.IO) {
-        when (uri.scheme) {
+        loadBitmapSync(uri)
+            ?: ZikprArtworkProvider.renderIconBitmap(context, R.drawable.ic_zikpr_music)
+    }
+
+    override fun loadBitmapFromMetadata(metadata: MediaMetadata): ListenableFuture<Bitmap> =
+        scope.future(Dispatchers.IO) {
+            val fromData = metadata.artworkData?.let { bytes ->
+                ZikprArtworkProvider.decodeSampledBitmap(bytes, maxDim = 600)
+            }
+            if (fromData != null) return@future fromData
+
+            val fromUri = metadata.artworkUri?.let { loadBitmapSync(it) }
+            fromUri ?: ZikprArtworkProvider.renderIconBitmap(context, R.drawable.ic_zikpr_music)
+        }
+
+    private suspend fun loadBitmapSync(uri: Uri): Bitmap? {
+        return when (uri.scheme) {
+            "content" -> {
+                val resolved = ZikprArtworkProvider.resolveArtworkFile(context, uri)
+                if (resolved != null) ZikprArtworkProvider.decodeSampledFile(resolved, maxDim = 600) else null
+            }
+
             "file" -> {
-                val p = uri.path ?: throw IOException("Chemin image invalide")
-                BitmapFactory.decodeFile(p) ?: throw IOException("Image locale illisible")
+                val p = uri.path ?: return null
+                ZikprArtworkProvider.decodeSampledFile(File(p), maxDim = 600)
             }
 
             "android.resource" -> {
                 val resId = uri.lastPathSegment?.toIntOrNull() ?: R.drawable.ic_zikpr_music
-                renderVectorBadge(resId)
+                ZikprArtworkProvider.renderIconBitmap(context, resId)
             }
 
             "http", "https" -> {
                 val trackPath = uri.getQueryParameter("path")
                 val localCover = trackPath?.let { container.offlineCache.localCoverFileOrNull(it) }
                 if (localCover != null) {
-                    BitmapFactory.decodeFile(localCover.absolutePath)?.let { return@future it }
+                    ZikprArtworkProvider.decodeSampledFile(localCover, maxDim = 600)?.let { return it }
                 }
-                container.api.fetchBitmap(uri.toString())
-                    ?: throw IOException("Pochette distante indisponible")
+                container.api.fetchBitmap(uri.toString())?.let { ZikprArtworkProvider.scaleDown(it, maxDim = 600) }
             }
 
-            else -> throw IOException("Schéma image non supporté : ${uri.scheme}")
+            else -> null
         }
-    }
-
-    private fun renderVectorBadge(drawableResId: Int): Bitmap {
-        val size = 256
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#161B22")
-        }
-        canvas.drawRoundRect(RectF(0f, 0f, size.toFloat(), size.toFloat()), 48f, 48f, paint)
-        val drawable = ContextCompat.getDrawable(context, drawableResId)
-        if (drawable != null) {
-            val pad = (size * 0.24f).toInt()
-            drawable.setBounds(pad, pad, size - pad, size - pad)
-            drawable.draw(canvas)
-        }
-        return bmp
     }
 }

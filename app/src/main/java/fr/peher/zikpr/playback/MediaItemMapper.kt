@@ -103,11 +103,7 @@ object MediaItemMapper {
         } else {
             Uri.parse(container.api.audioUrl(track.path))
         }
-        val localCover = container.offlineCache.localCoverFileOrNull(track.path)
-        val artworkUri = when {
-            localCover != null -> Uri.fromFile(localCover)
-            else -> container.api.coverUrl(track.path, size = 500)?.let(Uri::parse)
-        }
+        val artworkUri = ZikprArtworkProvider.coverUri(track.path, size = 500)
         val extras = Bundle().apply {
             putString(MediaIds.EXTRA_TRACK_PATH, track.path)
             putDouble(MediaIds.EXTRA_DURATION_SEC, track.duration)
@@ -183,7 +179,11 @@ object MediaItemMapper {
             append(" • ${album.songCount} titre${if (album.songCount > 1) "s" else ""}")
             if (album.year != null && album.year > 0) append(" (${album.year})")
         }
-        val artworkUri = container.api.coverUrl(album.coverPath, size = 400)?.let(Uri::parse)
+        val artworkUri = if (album.coverPath.isNotBlank()) {
+            ZikprArtworkProvider.coverUri(album.coverPath, size = 360)
+        } else {
+            ZikprArtworkProvider.iconUri("ic_album_disc")
+        }
         val extras = Bundle().apply {
             putInt(
                 MediaConstants.EXTRAS_KEY_CONTENT_STYLE_PLAYABLE,
@@ -211,7 +211,11 @@ object MediaItemMapper {
 
     fun artistToFolder(artist: ArtistDto, container: AppContainer): MediaItem {
         val subtitle = "${artist.albumCount} album${if (artist.albumCount > 1) "s" else ""} • ${artist.trackCount} titres"
-        val artworkUri = container.api.coverUrl(artist.coverPath, size = 320)?.let(Uri::parse)
+        val artworkUri = if (artist.coverPath.isNotBlank()) {
+            ZikprArtworkProvider.coverUri(artist.coverPath, size = 320)
+        } else {
+            ZikprArtworkProvider.iconUri("ic_artist_person")
+        }
         val extras = Bundle().apply {
             putInt(
                 MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE,
