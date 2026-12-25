@@ -531,9 +531,9 @@ fun MiniPlayerBar(
                     offlineFile = container.offlineCache.localCoverFileOrNull(track.path),
                     container = container,
                     contentDescription = track.displayTitle,
-                    cornerRadius = 8.dp,
-                    sizePx = 180,
-                    modifier = Modifier.size(44.dp)
+                    cornerRadius = 10.dp,
+                    sizePx = 220,
+                    modifier = Modifier.size(52.dp)
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(

@@ -197,9 +197,9 @@ fun AlbumDetailScreen(
                                 offlineFile = detail.tracks.firstOrNull()?.let { container.offlineCache.localCoverFileOrNull(it.path) },
                                 container = container,
                                 contentDescription = detail.album,
-                                cornerRadius = 16.dp,
-                                sizePx = 600,
-                                modifier = Modifier.size(210.dp)
+                                cornerRadius = 18.dp,
+                                sizePx = 800,
+                                modifier = Modifier.size(240.dp)
                             )
                             Spacer(Modifier.height(14.dp))
                             Text(

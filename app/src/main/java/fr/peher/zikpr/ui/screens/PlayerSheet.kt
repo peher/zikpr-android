@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -135,8 +136,8 @@ fun PlayerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.95f)
-                .padding(horizontal = 20.dp, vertical = 14.dp)
+                .fillMaxHeight(0.97f)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             // Barre du haut
             Row(
@@ -172,20 +173,22 @@ fun PlayerSheet(
                     val isDownloaded = downloadedPaths.contains(track.path)
                     val isDownloading = downloadingPaths.contains(track.path)
 
-                    Box(
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f),
+                            .weight(1f)
+                            .padding(vertical = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
+                        val coverSize = minOf(maxWidth, maxHeight)
                         ZikprArtwork(
                             coverOrTrackPath = track.path,
                             offlineFile = container.offlineCache.localCoverFileOrNull(track.path),
                             container = container,
                             contentDescription = track.displayTitle,
-                            cornerRadius = 20.dp,
-                            sizePx = 700,
-                            modifier = Modifier.size(290.dp)
+                            cornerRadius = 22.dp,
+                            sizePx = 1000,
+                            modifier = Modifier.size(coverSize)
                         )
                     }
 

@@ -122,7 +122,7 @@ class OfflineCacheManager(
             val savedCoverName = if (coverFile.exists() && coverFile.length() > 0L) {
                 coverName
             } else {
-                val url = api.coverUrl(track.path, size = 500)
+                val url = api.coverUrl(track.path, size = 800)
                 if (url != null && runCatching { api.downloadToFile(url, coverFile) > 0L }.getOrDefault(false)) {
                     coverName
                 } else {
