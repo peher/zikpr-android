@@ -1,11 +1,18 @@
 package fr.peher.zikpr.ui
 
 import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import fr.peher.zikpr.BuildConfig
 import fr.peher.zikpr.ZikprApp
 import fr.peher.zikpr.data.AlbumDetailResponse
 import fr.peher.zikpr.data.AlbumDto
+import fr.peher.zikpr.data.AppVersionResponse
 import fr.peher.zikpr.data.ArtistDetailResponse
 import fr.peher.zikpr.data.ArtistDto
 import fr.peher.zikpr.data.LyricsResponse
@@ -14,6 +21,7 @@ import fr.peher.zikpr.data.PlaylistDto
 import fr.peher.zikpr.data.SearchResponse
 import fr.peher.zikpr.data.TrackDto
 import fr.peher.zikpr.data.ZikprApiException
+import java.io.File
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,6 +71,17 @@ data class SimilarSheetState(
     val isLoading: Boolean = false,
     val error: String? = null
 )
+
+data class AppUpdateUiState(
+    val isChecking: Boolean = false,
+    val isDownloading: Boolean = false,
+    val checkedOnce: Boolean = false,
+    val remote: AppVersionResponse? = null,
+    val dismissedBanner: Boolean = false
+) {
+    val hasUpdate: Boolean
+        get() = remote != null && remote.available && remote.versionCode > BuildConfig.VERSION_CODE
+}
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     val container = (application as ZikprApp).container
@@ -121,6 +140,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
+    private val _appUpdateState = MutableStateFlow(AppUpdateUiState())
+    val appUpdateState: StateFlow<AppUpdateUiState> = _appUpdateState.asStateFlow()
+
     private var searchJob: Job? = null
 
     init {
@@ -176,6 +198,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshStarred()
         refreshPlaylists()
         refreshLibrary()
+        checkAppUpdate(silent = true)
     }
 
     fun refreshStarred() {
@@ -518,5 +541,79 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun downloadTracksOffline(tracks: List<TrackDto>, label: String) {
         offlineCache.downloadTracks(tracks)
         showToast("Téléchargement hors-ligne lancé : $label (${tracks.size} titres)")
+    }
+
+    fun dismissUpdateBanner() {
+        _appUpdateState.value = _appUpdateState.value.copy(dismissedBanner = true)
+    }
+
+    fun checkAppUpdate(silent: Boolean = false) {
+        if (_appUpdateState.value.isChecking) return
+        viewModelScope.launch {
+            _appUpdateState.value = _appUpdateState.value.copy(isChecking = true)
+            try {
+                val res = container.api.getAppVersion()
+                _appUpdateState.value = _appUpdateState.value.copy(
+                    isChecking = false,
+                    checkedOnce = true,
+                    remote = res,
+                    dismissedBanner = if (res.available && res.versionCode > BuildConfig.VERSION_CODE) {
+                        false
+                    } else {
+                        _appUpdateState.value.dismissedBanner
+                    }
+                )
+                if (!silent) {
+                    val msg = when {
+                        !res.available -> "Aucun APK publié sur le serveur pour le moment."
+                        res.versionCode > BuildConfig.VERSION_CODE ->
+                            "Nouvelle version disponible : v${res.versionName}"
+                        else -> "Vous utilisez déjà la dernière version (v${BuildConfig.VERSION_NAME})."
+                    }
+                    showToast(msg)
+                }
+            } catch (t: Throwable) {
+                _appUpdateState.value = _appUpdateState.value.copy(isChecking = false)
+                if (!silent) {
+                    showToast(handleApiError(t, "Impossible de vérifier les mises à jour"))
+                }
+            }
+        }
+    }
+
+    fun downloadAndInstallUpdate(context: Context) {
+        if (_appUpdateState.value.isDownloading) return
+        if (!context.packageManager.canRequestPackageInstalls()) {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            showToast("Autorisez l'installation depuis zikPR, puis relancez la mise à jour.")
+            return
+        }
+
+        viewModelScope.launch {
+            _appUpdateState.value = _appUpdateState.value.copy(isDownloading = true)
+            try {
+                val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
+                val apkFile = File(updatesDir, "zikpr-update.apk")
+                container.api.downloadToFile(container.api.appApkUrl(), apkFile)
+                val uri = FileProvider.getUriForFile(
+                    context,
+                    "${BuildConfig.APPLICATION_ID}.fileprovider",
+                    apkFile
+                )
+                val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(installIntent)
+            } catch (t: Throwable) {
+                showToast(handleApiError(t, "Échec du téléchargement de la mise à jour"))
+            } finally {
+                _appUpdateState.value = _appUpdateState.value.copy(isDownloading = false)
+            }
+        }
     }
 }

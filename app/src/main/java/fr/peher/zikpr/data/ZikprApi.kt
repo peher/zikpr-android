@@ -260,6 +260,11 @@ class ZikprApi(
         }
     }
 
+    suspend fun getAppVersion(): AppVersionResponse = getJson("api/app/version")
+
+    fun appApkUrl(): String =
+        baseHttpUrl().newBuilder().addPathSegments("api/app/apk").build().toString()
+
     suspend fun fetchBitmap(url: String): Bitmap? = withContext(Dispatchers.IO) {
         runCatching {
             val req = Request.Builder().url(url).get().build()

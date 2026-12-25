@@ -47,14 +47,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import fr.peher.zikpr.AppContainer
+import fr.peher.zikpr.BuildConfig
 import fr.peher.zikpr.data.OfflineState
 import fr.peher.zikpr.data.PlaylistDto
 import fr.peher.zikpr.data.SessionState
 import fr.peher.zikpr.data.TrackDto
+import fr.peher.zikpr.ui.AppUpdateUiState
 import fr.peher.zikpr.ui.LibraryUiState
 import fr.peher.zikpr.ui.components.AlbumGridCard
 import fr.peher.zikpr.ui.components.TrackRow
@@ -166,6 +169,7 @@ fun LibraryScreen(
     libraryState: LibraryUiState,
     offlineState: OfflineState,
     sessionState: SessionState,
+    appUpdateState: AppUpdateUiState,
     container: AppContainer,
     currentPlayingPath: String?,
     starredPaths: Set<String>,
@@ -182,6 +186,8 @@ fun LibraryScreen(
     onRemoveOffline: (TrackDto) -> Unit,
     onClearOffline: () -> Unit,
     onToggleAutoDj: () -> Unit,
+    onCheckAppUpdate: () -> Unit,
+    onInstallAppUpdate: () -> Unit,
     onLogout: () -> Unit
 ) {
     var activeTab by remember { mutableStateOf(LibraryTab.FAVORITES) }
@@ -456,6 +462,65 @@ fun LibraryScreen(
                                     checked = sessionState.autoDjEnabled,
                                     onCheckedChange = { onToggleAutoDj() }
                                 )
+                            }
+                        }
+                    }
+
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = ZikprSurface),
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("Application & mises à jour", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "Version installée : v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                val remote = appUpdateState.remote
+                                if (appUpdateState.hasUpdate && remote != null) {
+                                    Text(
+                                        "Nouvelle version disponible : v${remote.versionName} (${formatBytes(remote.size)})",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = ZikprGreen,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    if (remote.notes.isNotBlank()) {
+                                        Text(remote.notes, style = MaterialTheme.typography.bodyMedium)
+                                    }
+                                    Button(
+                                        onClick = onInstallAppUpdate,
+                                        enabled = !appUpdateState.isDownloading,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        if (appUpdateState.isDownloading) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp,
+                                                color = MaterialTheme.colorScheme.onPrimary
+                                            )
+                                            Spacer(Modifier.size(8.dp))
+                                            Text("Téléchargement...")
+                                        } else {
+                                            Text("Télécharger et installer la v${remote.versionName}")
+                                        }
+                                    }
+                                } else {
+                                    OutlinedButton(
+                                        onClick = onCheckAppUpdate,
+                                        enabled = !appUpdateState.isChecking,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(if (appUpdateState.isChecking) "Vérification..." else "Vérifier les mises à jour")
+                                    }
+                                }
                             }
                         }
                     }

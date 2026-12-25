@@ -1,15 +1,22 @@
 package fr.peher.zikpr.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -17,14 +24,18 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
@@ -95,6 +106,8 @@ fun ZikprRootApp(vm: MainViewModel = viewModel()) {
     val lyricsLoading by vm.lyricsLoading.collectAsStateWithLifecycle()
     val similarState by vm.similarState.collectAsStateWithLifecycle()
     val toastMessage by vm.toastMessage.collectAsStateWithLifecycle()
+    val appUpdateState by vm.appUpdateState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
 
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -181,11 +194,39 @@ fun ZikprRootApp(vm: MainViewModel = viewModel()) {
             }
         }
     ) { innerPadding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
+            val remoteUpdate = appUpdateState.remote
+            if (appUpdateState.hasUpdate && !appUpdateState.dismissedBanner && remoteUpdate != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(ZikprPrimary.copy(alpha = 0.16f))
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Mise à jour zikPR v${remoteUpdate.versionName} disponible",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = ZikprPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = { vm.downloadAndInstallUpdate(context) },
+                        enabled = !appUpdateState.isDownloading
+                    ) {
+                        Text(if (appUpdateState.isDownloading) "..." else "Installer")
+                    }
+                    IconButton(onClick = vm::dismissUpdateBanner) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Masquer", tint = ZikprTextMuted)
+                    }
+                }
+            }
+            Box(modifier = Modifier.weight(1f)) {
             NavHost(
                 navController = navController,
                 startDestination = TopTab.HOME.route
@@ -242,6 +283,7 @@ fun ZikprRootApp(vm: MainViewModel = viewModel()) {
                         libraryState = libraryState,
                         offlineState = offlineState,
                         sessionState = sessionState,
+                        appUpdateState = appUpdateState,
                         container = vm.container,
                         currentPlayingPath = playbackState.currentTrack?.path,
                         starredPaths = starredPaths,
@@ -264,6 +306,8 @@ fun ZikprRootApp(vm: MainViewModel = viewModel()) {
                             vm.showToast("Cache hors-ligne vidé")
                         },
                         onToggleAutoDj = vm.playback::toggleAutoDj,
+                        onCheckAppUpdate = { vm.checkAppUpdate(silent = false) },
+                        onInstallAppUpdate = { vm.downloadAndInstallUpdate(context) },
                         onLogout = vm::logout
                     )
                 }
@@ -375,6 +419,7 @@ fun ZikprRootApp(vm: MainViewModel = viewModel()) {
                         onOpenArtist = openArtist
                     )
                 }
+            }
             }
         }
     }

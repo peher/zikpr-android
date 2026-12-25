@@ -306,3 +306,15 @@ data class OfflineTrack(
     val downloadedAtMs: Long = 0L,
     val byteSize: Long = 0L
 )
+
+@Serializable
+data class AppVersionResponse(
+    @Serializable(with = FlexibleBoolSerializer::class)
+    val available: Boolean = false,
+    @SerialName("version_code") val versionCode: Int = 0,
+    @SerialName("version_name") val versionName: String = "",
+    val size: Long = 0L,
+    val sha256: String = "",
+    val notes: String = "",
+    @SerialName("download_url") val downloadUrl: String = "/api/app/apk"
+)
