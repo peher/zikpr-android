@@ -297,4 +297,13 @@ class PlaybackController(
             syncFromPlayer()
         }
     }
+
+    fun refreshPreload() {
+        withController { c ->
+            c.sendCustomCommand(
+                SessionCommand(ZikprMediaLibraryService.ACTION_REFRESH_PRELOAD, Bundle.EMPTY),
+                Bundle.EMPTY
+            )
+        }
+    }
 }

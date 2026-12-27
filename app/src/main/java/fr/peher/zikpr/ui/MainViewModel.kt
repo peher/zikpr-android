@@ -22,6 +22,7 @@ import fr.peher.zikpr.data.SearchResponse
 import fr.peher.zikpr.data.TrackDto
 import fr.peher.zikpr.data.ZikprApiException
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -160,6 +161,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun handleApiError(t: Throwable, fallback: String): String {
+        if (t is CancellationException) throw t
         if (t is ZikprApiException && t.isUnauthorized) {
             sessionStore.clearAuth()
             return "Session expirée, veuillez vous reconnecter."
@@ -309,6 +311,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     results = res,
                     error = null
                 )
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (t: Throwable) {
                 _searchState.value = _searchState.value.copy(
                     isSearching = false,
@@ -534,13 +538,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun downloadTrackOffline(track: TrackDto) {
+        val wasAuto = offlineCache.state.value.autoPaths.contains(track.path)
         offlineCache.downloadTrack(track)
-        showToast("Téléchargement hors-ligne : ${track.displayTitle}")
+        showToast(
+            if (wasAuto) "Épinglé hors-ligne (manuel) : ${track.displayTitle}"
+            else "Téléchargement hors-ligne : ${track.displayTitle}"
+        )
     }
 
     fun downloadTracksOffline(tracks: List<TrackDto>, label: String) {
         offlineCache.downloadTracks(tracks)
         showToast("Téléchargement hors-ligne lancé : $label (${tracks.size} titres)")
+    }
+
+    fun clearManualOffline() {
+        offlineCache.clearManualCache()
+        showToast("Cache manuel vidé")
+    }
+
+    fun clearAutoOffline() {
+        offlineCache.clearAutoCache()
+        showToast("Cache automatique vidé")
+    }
+
+    fun setAutoCachePreloadCount(count: Int) {
+        val clamped = count.coerceIn(0, 15)
+        sessionStore.setAutoCachePreloadCount(clamped)
+        playback.refreshPreload()
+    }
+
+    fun setAutoCacheMaxMb(maxMb: Int) {
+        val clamped = maxMb.coerceIn(256, 16384)
+        sessionStore.setAutoCacheMaxMb(clamped)
+        offlineCache.enforceAutoLimit(
+            maxAutoMb = clamped,
+            activePath = playback.uiState.value.currentTrack?.path
+        )
     }
 
     fun dismissUpdateBanner() {

@@ -3,9 +3,12 @@ package fr.peher.zikpr.data
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
@@ -13,9 +16,12 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 class ZikprApiException(
     val statusCode: Int,
@@ -107,25 +113,42 @@ class ZikprApi(
         return executeJson(req)
     }
 
-    private suspend inline fun <reified T> executeJson(request: Request): T =
-        withContext(Dispatchers.IO) {
-            okHttpClient.newCall(request).execute().use { response ->
-                val rawBody = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    val serverMsg = runCatching {
-                        json.decodeFromString<ErrorBody>(rawBody).error
-                    }.getOrNull()
-                    val msg = serverMsg?.takeIf { it.isNotBlank() }
-                        ?: when (response.code) {
-                            401 -> "Session expirée ou identifiants invalides"
-                            404 -> "Ressource introuvable"
-                            else -> "Erreur serveur HTTP ${response.code}"
-                        }
-                    throw ZikprApiException(response.code, msg)
+    private suspend inline fun <reified T> executeJson(request: Request): T {
+        val call = okHttpClient.newCall(request)
+        val rawBody = suspendCancellableCoroutine<String> { cont ->
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resumeWithException(e)
                 }
-                json.decodeFromString<T>(rawBody)
-            }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use { res ->
+                        val text = res.body?.string().orEmpty()
+                        if (!res.isSuccessful) {
+                            val serverMsg = runCatching {
+                                json.decodeFromString<ErrorBody>(text).error
+                            }.getOrNull()
+                            val msg = serverMsg?.takeIf { it.isNotBlank() }
+                                ?: when (res.code) {
+                                    401 -> "Session expirée ou identifiants invalides"
+                                    404 -> "Ressource introuvable"
+                                    else -> "Erreur serveur HTTP ${res.code}"
+                                }
+                            if (cont.isActive) {
+                                cont.resumeWithException(ZikprApiException(res.code, msg))
+                            }
+                        } else if (cont.isActive) {
+                            cont.resume(text)
+                        }
+                    }
+                }
+            })
         }
+        return withContext(Dispatchers.Default) {
+            json.decodeFromString<T>(rawBody)
+        }
+    }
 
     suspend fun login(serverUrl: String, username: String, password: String): LoginResponse {
         val res: LoginResponse = postJson(
@@ -159,6 +182,7 @@ class ZikprApi(
         sort: String = "recent",
         query: String = "",
         genre: String = "",
+        letter: String = "",
         page: Int = 1,
         perPage: Int = 48
     ): AlbumsResponse = getJson(
@@ -169,11 +193,16 @@ class ZikprApi(
             put("per_page", perPage.toString())
             if (query.isNotBlank()) put("q", query)
             if (genre.isNotBlank()) put("genre", genre)
+            if (letter.isNotBlank()) put("letter", letter)
         }
     )
 
+    suspend fun getAlbumsIndex(): AlbumsIndexResponse = getJson("api/albums/index")
+
     suspend fun getAlbumDetail(artist: String, album: String): AlbumDetailResponse =
         getJson("api/album", mapOf("artist" to artist, "album" to album))
+
+    suspend fun getArtistsIndex(): ArtistsIndexResponse = getJson("api/artists/index")
 
     suspend fun getArtists(
         query: String = "",

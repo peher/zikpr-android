@@ -39,6 +39,7 @@ import fr.peher.zikpr.ZikprApp
 import fr.peher.zikpr.data.OfflineCacheManager
 import fr.peher.zikpr.data.TrackDto
 import fr.peher.zikpr.widget.ZikprPlayerWidgetProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -57,7 +58,9 @@ class ZikprMediaLibraryService : MediaLibraryService() {
     companion object {
         const val ACTION_TOGGLE_STAR = "fr.peher.zikpr.ACTION_TOGGLE_STAR"
         const val ACTION_TOGGLE_AUTO_DJ = "fr.peher.zikpr.ACTION_TOGGLE_AUTO_DJ"
+        const val ACTION_PLAY_SIMILAR = "fr.peher.zikpr.ACTION_PLAY_SIMILAR"
         const val ACTION_REFRESH_CUSTOM_LAYOUT = "fr.peher.zikpr.ACTION_REFRESH_CUSTOM_LAYOUT"
+        const val ACTION_REFRESH_PRELOAD = "fr.peher.zikpr.ACTION_REFRESH_PRELOAD"
         const val ACTION_WIDGET_RESUME_OR_MIX = "fr.peher.zikpr.ACTION_WIDGET_RESUME_OR_MIX"
 
         private val QUICK_MIX_ENTRIES = listOf(
@@ -86,7 +89,9 @@ class ZikprMediaLibraryService : MediaLibraryService() {
 
     private val cmdToggleStar = SessionCommand(ACTION_TOGGLE_STAR, Bundle.EMPTY)
     private val cmdToggleAutoDj = SessionCommand(ACTION_TOGGLE_AUTO_DJ, Bundle.EMPTY)
+    private val cmdPlaySimilar = SessionCommand(ACTION_PLAY_SIMILAR, Bundle.EMPTY)
     private val cmdRefreshLayout = SessionCommand(ACTION_REFRESH_CUSTOM_LAYOUT, Bundle.EMPTY)
+    private val cmdRefreshPreload = SessionCommand(ACTION_REFRESH_PRELOAD, Bundle.EMPTY)
     private val cmdWidgetResume = SessionCommand(ACTION_WIDGET_RESUME_OR_MIX, Bundle.EMPTY)
     private var widgetCoverJob: Job? = null
 
@@ -181,6 +186,13 @@ class ZikprMediaLibraryService : MediaLibraryService() {
             .setEnabled(path != null)
             .build()
 
+        val similarButton = CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+            .setSessionCommand(cmdPlaySimilar)
+            .setCustomIconResId(R.drawable.ic_similar_auto)
+            .setDisplayName("Titre similaire")
+            .setEnabled(path != null)
+            .build()
+
         val autoDjButton = CommandButton.Builder(CommandButton.ICON_UNDEFINED)
             .setSessionCommand(cmdToggleAutoDj)
             .setCustomIconResId(if (autoDj) R.drawable.ic_infinity_on else R.drawable.ic_infinity_off)
@@ -188,7 +200,7 @@ class ZikprMediaLibraryService : MediaLibraryService() {
             .setEnabled(true)
             .build()
 
-        return ImmutableList.of(starButton, autoDjButton)
+        return ImmutableList.of(starButton, similarButton, autoDjButton)
     }
 
     private fun updateCustomLayout() {
@@ -250,7 +262,9 @@ class ZikprMediaLibraryService : MediaLibraryService() {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             updateCustomLayout()
             refreshWidgetForMediaItem(mediaItem)
+            triggerAutoPreload(mediaItem)
             val path = mediaItem?.let(MediaIds::extractTrackPath) ?: return
+            container.offlineCache.markAccessed(path)
             val client = if (isAndroidAutoConnected()) "Android Auto" else "Android"
             serviceScope.launch(Dispatchers.IO) {
                 container.api.reportPlay(path, client)
@@ -265,6 +279,8 @@ class ZikprMediaLibraryService : MediaLibraryService() {
         override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
             if (player.mediaItemCount == 0) {
                 refreshWidgetForMediaItem(null)
+            } else {
+                triggerAutoPreload(player.currentMediaItem)
             }
         }
 
@@ -273,6 +289,51 @@ class ZikprMediaLibraryService : MediaLibraryService() {
                 maybeFetchAutoDjNext()
             }
         }
+    }
+
+    private fun triggerAutoPreload(activeMediaItem: MediaItem? = player.currentMediaItem) {
+        if (!container.sessionStore.current.isLoggedIn) return
+        val count = player.mediaItemCount
+        if (count == 0) return
+        val currentIndex = player.currentMediaItemIndex.coerceAtLeast(0)
+        val preloadCount = container.sessionStore.current.autoCachePreloadCount
+        val maxAutoMb = container.sessionStore.current.autoCacheMaxMb
+        val activePath = activeMediaItem?.let(MediaIds::extractTrackPath)
+        val timeline = player.currentTimeline
+        val upcoming = buildList {
+            if (!timeline.isEmpty && currentIndex in 0 until timeline.windowCount && preloadCount > 0) {
+                var nextIdx = timeline.getNextWindowIndex(
+                    currentIndex,
+                    Player.REPEAT_MODE_OFF,
+                    player.shuffleModeEnabled
+                )
+                val visited = HashSet<Int>()
+                while (nextIdx != C.INDEX_UNSET && size < preloadCount && visited.add(nextIdx)) {
+                    val item = player.getMediaItemAt(nextIdx)
+                    val path = MediaIds.extractTrackPath(item)
+                    if (path != null) {
+                        val track = container.trackRegistry[path] ?: TrackDto(
+                            path = path,
+                            title = item.mediaMetadata.title?.toString().orEmpty(),
+                            artist = item.mediaMetadata.artist?.toString().orEmpty(),
+                            album = item.mediaMetadata.albumTitle?.toString().orEmpty()
+                        )
+                        add(track)
+                    }
+                    nextIdx = timeline.getNextWindowIndex(
+                        nextIdx,
+                        Player.REPEAT_MODE_OFF,
+                        player.shuffleModeEnabled
+                    )
+                }
+            }
+        }
+        container.offlineCache.schedulePreload(
+            upcomingTracks = upcoming,
+            preloadCount = preloadCount,
+            maxAutoMb = maxAutoMb,
+            activePath = activePath
+        )
     }
 
     private fun maybeFetchAutoDjNext() {
@@ -390,13 +451,21 @@ class ZikprMediaLibraryService : MediaLibraryService() {
         )
     }
 
+    private fun paginateItems(items: List<MediaItem>, page: Int, pageSize: Int): ImmutableList<MediaItem> {
+        val safePage = page.coerceAtLeast(0)
+        val effectiveSize = if (pageSize <= 0) items.size.coerceAtLeast(1) else pageSize
+        val from = (safePage * effectiveSize).coerceIn(0, items.size)
+        val to = (from + effectiveSize).coerceIn(from, items.size)
+        return ImmutableList.copyOf(items.subList(from, to))
+    }
+
     private suspend fun loadChildrenForParent(
         parentId: String,
         page: Int,
         pageSize: Int
     ): LibraryResult<ImmutableList<MediaItem>> = withContext(Dispatchers.IO) {
         val safePage = (page + 1).coerceAtLeast(1)
-        val safeSize = pageSize.coerceIn(10, 120)
+        val safeSize = pageSize.coerceIn(10, 500)
 
         // Les items hors-ligne doivent toujours fonctionner même sans connexion ni authentification réseau active
         if (parentId == MediaIds.LIB_OFFLINE) {
@@ -455,13 +524,82 @@ class ZikprMediaLibraryService : MediaLibraryService() {
                 }
 
                 parentId == MediaIds.CAT_ALBUMS -> {
-                    val res = container.api.getAlbums(sort = "artist", page = safePage, perPage = safeSize)
+                    val idx = container.api.getAlbumsIndex()
+                    if (idx.total <= 120) {
+                        val res = container.api.getAlbums(sort = "album", page = safePage, perPage = safeSize)
+                        val items = res.albums.map { MediaItemMapper.albumToFolder(it, container) }
+                        LibraryResult.ofItemList(ImmutableList.copyOf(items), null)
+                    } else {
+                        val letterItems = idx.groups
+                            .filter { it.count > 0 }
+                            .map { group ->
+                                MediaItemMapper.folderItem(
+                                    mediaId = MediaIds.albumLetterId(group.letter),
+                                    title = group.letter,
+                                    subtitle = "${group.count} album${if (group.count > 1) "s" else ""}",
+                                    artworkUri = ZikprArtworkProvider.iconUri("ic_album_disc"),
+                                    browsableStyleGrid = true
+                                )
+                            }
+                        LibraryResult.ofItemList(paginateItems(letterItems, page, safeSize), null)
+                    }
+                }
+
+                parentId.startsWith(MediaIds.PREFIX_ALBUM_LETTER) -> {
+                    val letter = MediaIds.parseAlbumLetterId(parentId)
+                        ?: return@withContext LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
+                    val res = container.api.getAlbums(sort = "album", letter = letter, page = safePage, perPage = safeSize)
                     val items = res.albums.map { MediaItemMapper.albumToFolder(it, container) }
                     LibraryResult.ofItemList(ImmutableList.copyOf(items), null)
                 }
 
                 parentId == MediaIds.CAT_ARTISTS -> {
-                    val res = container.api.getArtists(page = safePage, perPage = safeSize)
+                    val idx = container.api.getArtistsIndex()
+                    if (idx.total <= 120) {
+                        val allItems = idx.groups
+                            .flatMap { it.artists }
+                            .map { art ->
+                                val artUri = if (art.coverPath.isNotBlank()) {
+                                    ZikprArtworkProvider.coverUri(art.coverPath)
+                                } else {
+                                    ZikprArtworkProvider.iconUri("ic_artist_person")
+                                }
+                                MediaItemMapper.folderItem(
+                                    mediaId = MediaIds.artistId(art.artist),
+                                    title = art.artist,
+                                    subtitle = "${art.albumCount} album${if (art.albumCount > 1) "s" else ""} • ${art.trackCount} titre${if (art.trackCount > 1) "s" else ""}",
+                                    artworkUri = artUri,
+                                    browsableStyleGrid = false
+                                )
+                            }
+                        LibraryResult.ofItemList(paginateItems(allItems, page, safeSize), null)
+                    } else {
+                        val letterItems = idx.groups
+                            .filter { it.artists.isNotEmpty() }
+                            .map { group ->
+                                val count = group.artists.size
+                                val firstCover = group.artists.firstOrNull { it.coverPath.isNotBlank() }?.coverPath.orEmpty()
+                                val artUri = if (firstCover.isNotBlank()) {
+                                    ZikprArtworkProvider.coverUri(firstCover)
+                                } else {
+                                    ZikprArtworkProvider.iconUri("ic_artist_person")
+                                }
+                                MediaItemMapper.folderItem(
+                                    mediaId = MediaIds.artistLetterId(group.letter),
+                                    title = group.letter,
+                                    subtitle = "$count artiste${if (count > 1) "s" else ""}",
+                                    artworkUri = artUri,
+                                    browsableStyleGrid = false
+                                )
+                            }
+                        LibraryResult.ofItemList(paginateItems(letterItems, page, safeSize), null)
+                    }
+                }
+
+                parentId.startsWith(MediaIds.PREFIX_ARTIST_LETTER) -> {
+                    val letter = MediaIds.parseArtistLetterId(parentId)
+                        ?: return@withContext LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
+                    val res = container.api.getArtists(letter = letter, page = safePage, perPage = safeSize)
                     val items = res.artists.map { MediaItemMapper.artistToFolder(it, container) }
                     LibraryResult.ofItemList(ImmutableList.copyOf(items), null)
                 }
@@ -681,7 +819,9 @@ class ZikprMediaLibraryService : MediaLibraryService() {
                 .buildUpon()
                 .add(cmdToggleStar)
                 .add(cmdToggleAutoDj)
+                .add(cmdPlaySimilar)
                 .add(cmdRefreshLayout)
+                .add(cmdRefreshPreload)
                 .add(cmdWidgetResume)
                 .build()
 
@@ -722,8 +862,41 @@ class ZikprMediaLibraryService : MediaLibraryService() {
                     SessionResult(SessionResult.RESULT_SUCCESS)
                 }
 
+                ACTION_PLAY_SIMILAR -> {
+                    val path = currentTrackPath()
+                        ?: return@future SessionResult(SessionError.ERROR_INVALID_STATE)
+                    val similarTracks = withContext(Dispatchers.IO) {
+                        val direct = runCatching { container.api.getSimilar(path).similar }
+                            .getOrDefault(emptyList())
+                            .filter { it.path != path }
+                        if (direct.isNotEmpty()) {
+                            direct
+                        } else {
+                            runCatching {
+                                container.api.radioNext(path, excludePaths = listOf(path), limit = 25)
+                            }.getOrDefault(emptyList())
+                                .filter { it.path != path }
+                        }
+                    }
+                    if (similarTracks.isEmpty()) {
+                        SessionResult(SessionError.ERROR_IO)
+                    } else {
+                        container.registerTracks(similarTracks)
+                        val mapped = similarTracks.map { MediaItemMapper.trackToPlayableMediaItem(it, container) }
+                        player.setMediaItems(mapped, 0, 0L)
+                        player.prepare()
+                        player.play()
+                        SessionResult(SessionResult.RESULT_SUCCESS)
+                    }
+                }
+
                 ACTION_REFRESH_CUSTOM_LAYOUT -> {
                     updateCustomLayout()
+                    SessionResult(SessionResult.RESULT_SUCCESS)
+                }
+
+                ACTION_REFRESH_PRELOAD -> {
+                    triggerAutoPreload()
                     SessionResult(SessionResult.RESULT_SUCCESS)
                 }
 

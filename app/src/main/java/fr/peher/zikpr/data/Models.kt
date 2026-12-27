@@ -304,7 +304,45 @@ data class OfflineTrack(
     val audioFileName: String,
     val coverFileName: String? = null,
     val downloadedAtMs: Long = 0L,
-    val byteSize: Long = 0L
+    val byteSize: Long = 0L,
+    @Serializable(with = FlexibleBoolSerializer::class)
+    val isAuto: Boolean = false,
+    val lastAccessedAtMs: Long = 0L
+) {
+    val effectiveAccessedMs: Long
+        get() = if (lastAccessedAtMs > 0L) lastAccessedAtMs else downloadedAtMs
+}
+
+@Serializable
+data class ArtistIndexArtistDto(
+    val artist: String = "",
+    @SerialName("album_count") val albumCount: Int = 0,
+    @SerialName("track_count") val trackCount: Int = 0,
+    @SerialName("cover_path") val coverPath: String = ""
+)
+
+@Serializable
+data class ArtistIndexGroupDto(
+    val letter: String = "#",
+    val artists: List<ArtistIndexArtistDto> = emptyList()
+)
+
+@Serializable
+data class ArtistsIndexResponse(
+    val total: Int = 0,
+    val groups: List<ArtistIndexGroupDto> = emptyList()
+)
+
+@Serializable
+data class AlbumIndexGroupDto(
+    val letter: String = "#",
+    val count: Int = 0
+)
+
+@Serializable
+data class AlbumsIndexResponse(
+    val total: Int = 0,
+    val groups: List<AlbumIndexGroupDto> = emptyList()
 )
 
 @Serializable

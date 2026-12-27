@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AllInclusive
+import androidx.compose.material.icons.rounded.Cached
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudDownload
@@ -295,6 +296,7 @@ fun TrackRow(
     isPlayingNow: Boolean,
     isStarred: Boolean,
     isDownloaded: Boolean,
+    isAutoCached: Boolean = false,
     isDownloading: Boolean,
     showTrackNumber: Boolean = false,
     onClick: () -> Unit,
@@ -395,6 +397,13 @@ fun TrackRow(
                         tint = ZikprGreen,
                         modifier = Modifier.size(13.dp)
                     )
+                } else if (isAutoCached) {
+                    Icon(
+                        imageVector = Icons.Rounded.Cached,
+                        contentDescription = "Cache automatique",
+                        tint = ZikprPrimary,
+                        modifier = Modifier.size(13.dp)
+                    )
                 }
                 val subtitle = buildString {
                     append(track.displayArtist)
@@ -459,7 +468,18 @@ fun TrackRow(
                 )
                 if (isDownloaded) {
                     DropdownMenuItem(
-                        text = { Text("Supprimer du hors-ligne") },
+                        text = { Text("Supprimer du cache manuel") },
+                        leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null) },
+                        onClick = { menuExpanded = false; onRemoveOffline() }
+                    )
+                } else if (isAutoCached) {
+                    DropdownMenuItem(
+                        text = { Text("Épingler hors-ligne (manuel)") },
+                        leadingIcon = { Icon(Icons.Rounded.CloudDownload, null) },
+                        onClick = { menuExpanded = false; onDownloadOffline() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Retirer du cache auto") },
                         leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null) },
                         onClick = { menuExpanded = false; onRemoveOffline() }
                     )

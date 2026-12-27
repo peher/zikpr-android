@@ -11,13 +11,17 @@ data class SessionState(
     val token: String = "",
     val username: String = "",
     val displayName: String = "",
-    val autoDjEnabled: Boolean = true
+    val autoDjEnabled: Boolean = true,
+    val autoCachePreloadCount: Int = DEFAULT_AUTO_CACHE_PRELOAD_COUNT,
+    val autoCacheMaxMb: Int = DEFAULT_AUTO_CACHE_MAX_MB
 ) {
     val isLoggedIn: Boolean get() = token.isNotBlank() && serverUrl.isNotBlank()
     val shownName: String get() = displayName.ifBlank { username.ifBlank { "Utilisateur" } }
 
     companion object {
         const val DEFAULT_SERVER_URL = "https://music.peher.fr"
+        const val DEFAULT_AUTO_CACHE_PRELOAD_COUNT = 5
+        const val DEFAULT_AUTO_CACHE_MAX_MB = 2048
     }
 }
 
@@ -36,7 +40,11 @@ class SessionStore(context: Context) {
             token = prefs.getString(KEY_TOKEN, "").orEmpty(),
             username = prefs.getString(KEY_USERNAME, "").orEmpty(),
             displayName = prefs.getString(KEY_DISPLAY_NAME, "").orEmpty(),
-            autoDjEnabled = prefs.getBoolean(KEY_AUTO_DJ, true)
+            autoDjEnabled = prefs.getBoolean(KEY_AUTO_DJ, true),
+            autoCachePreloadCount = prefs.getInt(KEY_AUTO_CACHE_PRELOAD, SessionState.DEFAULT_AUTO_CACHE_PRELOAD_COUNT)
+                .coerceIn(0, 20),
+            autoCacheMaxMb = prefs.getInt(KEY_AUTO_CACHE_MAX_MB, SessionState.DEFAULT_AUTO_CACHE_MAX_MB)
+                .coerceIn(128, 32768)
         )
     }
 
@@ -67,6 +75,18 @@ class SessionStore(context: Context) {
         _state.value = _state.value.copy(autoDjEnabled = enabled)
     }
 
+    fun setAutoCachePreloadCount(count: Int) {
+        val clamped = count.coerceIn(0, 20)
+        prefs.edit { putInt(KEY_AUTO_CACHE_PRELOAD, clamped) }
+        _state.value = _state.value.copy(autoCachePreloadCount = clamped)
+    }
+
+    fun setAutoCacheMaxMb(maxMb: Int) {
+        val clamped = maxMb.coerceIn(128, 32768)
+        prefs.edit { putInt(KEY_AUTO_CACHE_MAX_MB, clamped) }
+        _state.value = _state.value.copy(autoCacheMaxMb = clamped)
+    }
+
     fun clearAuth() {
         prefs.edit {
             remove(KEY_TOKEN)
@@ -86,6 +106,8 @@ class SessionStore(context: Context) {
         private const val KEY_USERNAME = "username"
         private const val KEY_DISPLAY_NAME = "display_name"
         private const val KEY_AUTO_DJ = "auto_dj"
+        private const val KEY_AUTO_CACHE_PRELOAD = "auto_cache_preload_count"
+        private const val KEY_AUTO_CACHE_MAX_MB = "auto_cache_max_mb"
 
         fun normalizeUrl(raw: String): String {
             val trimmed = raw.trim().trimEnd('/')

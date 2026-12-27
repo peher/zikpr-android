@@ -31,7 +31,9 @@ object MediaIds {
 
     const val PREFIX_PLAY_MIX = "playmix:"
     const val PREFIX_ALBUM = "album:"
+    const val PREFIX_ALBUM_LETTER = "albumletter:"
     const val PREFIX_ARTIST = "artist:"
+    const val PREFIX_ARTIST_LETTER = "artistletter:"
     const val PREFIX_PLAYLIST = "playlist:"
     const val PREFIX_TRACK = "track:"
     const val PREFIX_TRACK_CTX = "trackctx:"
@@ -56,6 +58,16 @@ object MediaIds {
 
     fun parseArtistId(mediaId: String): String? =
         runCatching { decodeB64(mediaId.removePrefix(PREFIX_ARTIST)) }.getOrNull()
+
+    fun artistLetterId(letter: String): String = "$PREFIX_ARTIST_LETTER${encodeB64(letter)}"
+
+    fun parseArtistLetterId(mediaId: String): String? =
+        runCatching { decodeB64(mediaId.removePrefix(PREFIX_ARTIST_LETTER)) }.getOrNull()
+
+    fun albumLetterId(letter: String): String = "$PREFIX_ALBUM_LETTER${encodeB64(letter)}"
+
+    fun parseAlbumLetterId(mediaId: String): String? =
+        runCatching { decodeB64(mediaId.removePrefix(PREFIX_ALBUM_LETTER)) }.getOrNull()
 
     fun playlistId(id: Int): String = "$PREFIX_PLAYLIST$id"
 

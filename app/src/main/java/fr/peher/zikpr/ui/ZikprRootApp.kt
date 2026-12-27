@@ -141,7 +141,8 @@ fun ZikprRootApp(vm: MainViewModel = viewModel()) {
         { id: Int -> navController.navigate("playlist/$id") }
     }
 
-    val downloadedPaths = offlineState.tracks.keys
+    val downloadedPaths = offlineState.manualPaths
+    val autoCachedPaths = offlineState.autoPaths
     val downloadingPaths = offlineState.downloadingPaths
 
     Scaffold(
@@ -251,6 +252,7 @@ fun ZikprRootApp(vm: MainViewModel = viewModel()) {
                         currentPlayingPath = playbackState.currentTrack?.path,
                         starredPaths = starredPaths,
                         downloadedPaths = downloadedPaths,
+                        autoCachedPaths = autoCachedPaths,
                         downloadingPaths = downloadingPaths,
                         onQueryChanged = vm::onSearchQueryChanged,
                         onOpenArtist = openArtist,
@@ -301,10 +303,10 @@ fun ZikprRootApp(vm: MainViewModel = viewModel()) {
                         onFindSimilar = vm::findSimilarTracks,
                         onDownloadTrack = vm::downloadTrackOffline,
                         onRemoveOffline = { t -> vm.offlineCache.removeTrack(t.path) },
-                        onClearOffline = {
-                            vm.offlineCache.clearAll()
-                            vm.showToast("Cache hors-ligne vidé")
-                        },
+                        onClearManualOffline = vm::clearManualOffline,
+                        onClearAutoOffline = vm::clearAutoOffline,
+                        onSetAutoCachePreloadCount = vm::setAutoCachePreloadCount,
+                        onSetAutoCacheMaxMb = vm::setAutoCacheMaxMb,
                         onToggleAutoDj = vm.playback::toggleAutoDj,
                         onCheckAppUpdate = { vm.checkAppUpdate(silent = false) },
                         onInstallAppUpdate = { vm.downloadAndInstallUpdate(context) },
@@ -332,6 +334,7 @@ fun ZikprRootApp(vm: MainViewModel = viewModel()) {
                         currentPlayingPath = playbackState.currentTrack?.path,
                         starredPaths = starredPaths,
                         downloadedPaths = downloadedPaths,
+                        autoCachedPaths = autoCachedPaths,
                         downloadingPaths = downloadingPaths,
                         onBack = { navController.popBackStack() },
                         onRetry = { vm.loadAlbumDetail(artist, album) },
@@ -396,6 +399,7 @@ fun ZikprRootApp(vm: MainViewModel = viewModel()) {
                         currentPlayingPath = playbackState.currentTrack?.path,
                         starredPaths = starredPaths,
                         downloadedPaths = downloadedPaths,
+                        autoCachedPaths = autoCachedPaths,
                         downloadingPaths = downloadingPaths,
                         onBack = { navController.popBackStack() },
                         onRetry = { vm.loadPlaylistDetail(plId) },
@@ -430,6 +434,7 @@ fun ZikprRootApp(vm: MainViewModel = viewModel()) {
             container = vm.container,
             starredPaths = starredPaths,
             downloadedPaths = downloadedPaths,
+            autoCachedPaths = autoCachedPaths,
             downloadingPaths = downloadingPaths,
             lyrics = lyrics,
             lyricsLoading = lyricsLoading,
@@ -463,6 +468,7 @@ fun ZikprRootApp(vm: MainViewModel = viewModel()) {
             currentPlayingPath = playbackState.currentTrack?.path,
             starredPaths = starredPaths,
             downloadedPaths = downloadedPaths,
+            autoCachedPaths = autoCachedPaths,
             downloadingPaths = downloadingPaths,
             onDismiss = vm::dismissSimilarSheet,
             onPlayTracksAt = { tracks, idx -> vm.playback.playTracks(tracks, idx) },

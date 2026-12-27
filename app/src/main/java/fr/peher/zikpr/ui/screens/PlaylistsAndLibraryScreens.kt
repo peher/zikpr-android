@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Cached
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DirectionsCar
@@ -34,6 +37,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -164,6 +168,7 @@ private enum class LibraryTab(val label: String) {
     ACCOUNT("Compte & Auto")
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LibraryScreen(
     libraryState: LibraryUiState,
@@ -184,14 +189,19 @@ fun LibraryScreen(
     onFindSimilar: (TrackDto) -> Unit,
     onDownloadTrack: (TrackDto) -> Unit,
     onRemoveOffline: (TrackDto) -> Unit,
-    onClearOffline: () -> Unit,
+    onClearManualOffline: () -> Unit,
+    onClearAutoOffline: () -> Unit,
+    onSetAutoCachePreloadCount: (Int) -> Unit,
+    onSetAutoCacheMaxMb: (Int) -> Unit,
     onToggleAutoDj: () -> Unit,
     onCheckAppUpdate: () -> Unit,
     onInstallAppUpdate: () -> Unit,
     onLogout: () -> Unit
 ) {
     var activeTab by remember { mutableStateOf(LibraryTab.FAVORITES) }
-    val downloadedPaths = offlineState.tracks.keys
+    var offlineManualMode by remember { mutableStateOf(true) }
+    val downloadedPaths = offlineState.manualPaths
+    val autoCachedPaths = offlineState.autoPaths
     val downloadingPaths = offlineState.downloadingPaths
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -288,6 +298,7 @@ fun LibraryScreen(
                                 isPlayingNow = currentPlayingPath == track.path,
                                 isStarred = starredPaths.contains(track.path),
                                 isDownloaded = downloadedPaths.contains(track.path),
+                                isAutoCached = autoCachedPaths.contains(track.path),
                                 isDownloading = downloadingPaths.contains(track.path),
                                 onClick = { onPlayTracksAt(libraryState.favTracks, idx, false) },
                                 onToggleStar = { onToggleStarTrack(track) },
@@ -319,6 +330,7 @@ fun LibraryScreen(
                                 isPlayingNow = currentPlayingPath == track.path,
                                 isStarred = starredPaths.contains(track.path),
                                 isDownloaded = downloadedPaths.contains(track.path),
+                                isAutoCached = autoCachedPaths.contains(track.path),
                                 isDownloading = downloadingPaths.contains(track.path),
                                 onClick = { onPlayTracksAt(libraryState.recentTracks, idx, false) },
                                 onToggleStar = { onToggleStarTrack(track) },
@@ -337,75 +349,140 @@ fun LibraryScreen(
             }
 
             LibraryTab.OFFLINE -> {
-                val offlineTracks = offlineState.orderedTracks.map { it.track }
+                val manualTracks = offlineState.manualTracks.map { it.track }
+                val autoTracks = offlineState.autoTracks.map { it.track }
+                val shownTracks = if (offlineManualMode) manualTracks else autoTracks
+                val limitBytes = sessionState.autoCacheMaxMb.toLong().coerceAtLeast(1L) * 1024L * 1024L
+                val usageRatio = (offlineState.autoBytes.toFloat() / limitBytes.toFloat()).coerceIn(0f, 1f)
+
                 Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = offlineManualMode,
+                            onClick = { offlineManualMode = true },
+                            label = { Text("Manuel (${manualTracks.size})") }
+                        )
+                        FilterChip(
+                            selected = !offlineManualMode,
+                            onClick = { offlineManualMode = false },
+                            label = { Text("Automatique (${autoTracks.size})") }
+                        )
+                    }
+
                     Card(
                         colors = CardDefaults.cardColors(containerColor = ZikprSurface),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.weight(1f)
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(Icons.Rounded.CloudDone, contentDescription = null, tint = ZikprGreen)
-                                Column {
-                                    Text(
-                                        "${offlineTracks.size} titre${if (offlineTracks.size > 1) "s" else ""} hors-ligne",
-                                        style = MaterialTheme.typography.titleMedium
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = if (offlineManualMode) Icons.Rounded.CloudDone else Icons.Rounded.Cached,
+                                        contentDescription = null,
+                                        tint = if (offlineManualMode) ZikprGreen else ZikprPrimary
                                     )
-                                    Text(
-                                        "Stockage utilisé : ${formatBytes(offlineState.totalBytes)}",
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
+                                    Column {
+                                        if (offlineManualMode) {
+                                            Text(
+                                                "${manualTracks.size} titre${if (manualTracks.size > 1) "s" else ""} épinglé${if (manualTracks.size > 1) "s" else ""}",
+                                                style = MaterialTheme.typography.titleMedium
+                                            )
+                                            Text(
+                                                "Cache permanent : ${formatBytes(offlineState.manualBytes)}",
+                                                style = MaterialTheme.typography.bodyMedium
+                                            )
+                                        } else {
+                                            Text(
+                                                "${autoTracks.size} titre${if (autoTracks.size > 1) "s" else ""} en préchargement",
+                                                style = MaterialTheme.typography.titleMedium
+                                            )
+                                            Text(
+                                                "Utilisé : ${formatBytes(offlineState.autoBytes)} / ${formatMbOrGb(sessionState.autoCacheMaxMb)}",
+                                                style = MaterialTheme.typography.bodyMedium
+                                            )
+                                        }
+                                    }
+                                }
+                                if (shownTracks.isNotEmpty()) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        IconButton(onClick = { onPlayTracksAt(shownTracks, 0, true) }) {
+                                            Icon(Icons.Rounded.PlayArrow, contentDescription = "Tout lire", tint = ZikprPrimary)
+                                        }
+                                        IconButton(onClick = if (offlineManualMode) onClearManualOffline else onClearAutoOffline) {
+                                            Icon(Icons.Rounded.DeleteSweep, contentDescription = "Vider ce cache", tint = ZikprTextMuted)
+                                        }
+                                    }
                                 }
                             }
-                            if (offlineTracks.isNotEmpty()) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    IconButton(onClick = { onPlayTracksAt(offlineTracks, 0, true) }) {
-                                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Tout lire", tint = ZikprPrimary)
-                                    }
-                                    IconButton(onClick = onClearOffline) {
-                                        Icon(Icons.Rounded.DeleteSweep, contentDescription = "Vider le cache", tint = ZikprTextMuted)
-                                    }
+                            if (!offlineManualMode) {
+                                LinearProgressIndicator(
+                                    progress = { usageRatio },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(4.dp)),
+                                    color = ZikprPrimary
+                                )
+                                if (offlineState.preloadingPaths.isNotEmpty()) {
+                                    Text(
+                                        "Préchargement en cours (${offlineState.preloadingPaths.size} titre${if (offlineState.preloadingPaths.size > 1) "s" else ""})...",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = ZikprPrimary
+                                    )
                                 }
                             }
                         }
                     }
 
-                    if (offlineTracks.isEmpty()) {
+                    if (shownTracks.isEmpty()) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text(
-                                "Téléchargez un album, une playlist ou un morceau depuis son menu pour l'écouter sans réseau (également sur Android Auto).",
+                                if (offlineManualMode) {
+                                    "Téléchargez un album, une playlist ou un morceau depuis son menu pour l'écouter sans réseau (également sur Android Auto)."
+                                } else {
+                                    "Les ${sessionState.autoCachePreloadCount} prochains morceaux de la file seront mis en cache automatiquement ici (configurable dans Compte & Auto)."
+                                },
                                 color = ZikprTextMuted,
                                 modifier = Modifier.padding(32.dp)
                             )
                         }
                     } else {
                         LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
-                            itemsIndexed(offlineTracks, key = { i, t -> "off_${i}_${t.path}" }) { idx, track ->
+                            itemsIndexed(shownTracks, key = { i, t -> "off_${offlineManualMode}_${i}_${t.path}" }) { idx, track ->
                                 TrackRow(
                                     track = track,
                                     container = container,
                                     isPlayingNow = currentPlayingPath == track.path,
                                     isStarred = starredPaths.contains(track.path),
-                                    isDownloaded = true,
-                                    isDownloading = false,
-                                    onClick = { onPlayTracksAt(offlineTracks, idx, false) },
+                                    isDownloaded = offlineManualMode,
+                                    isAutoCached = !offlineManualMode,
+                                    isDownloading = downloadingPaths.contains(track.path),
+                                    onClick = { onPlayTracksAt(shownTracks, idx, false) },
                                     onToggleStar = { onToggleStarTrack(track) },
                                     onPlayNext = { onPlayNext(track) },
                                     onAddToQueue = { onAddToQueue(track) },
                                     onStartRadio = { onStartRadio(track) },
                                     onFindSimilar = { onFindSimilar(track) },
-                                    onDownloadOffline = {},
+                                    onDownloadOffline = { if (!offlineManualMode) onDownloadTrack(track) },
                                     onRemoveOffline = { onRemoveOffline(track) },
                                     onOpenAlbum = { onOpenAlbum(track.artist, track.album) },
                                     onOpenArtist = { onOpenArtist(track.artist) }
@@ -461,6 +538,65 @@ fun LibraryScreen(
                                 Switch(
                                     checked = sessionState.autoDjEnabled,
                                     onCheckedChange = { onToggleAutoDj() }
+                                )
+                            }
+                        }
+                    }
+
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = ZikprSurface),
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    "Cache automatique (préchargement DSub)",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    "Morceaux suivants à précharger pendant la lecture :",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    listOf(0, 2, 4, 5, 8, 10).forEach { count ->
+                                        FilterChip(
+                                            selected = sessionState.autoCachePreloadCount == count,
+                                            onClick = { onSetAutoCachePreloadCount(count) },
+                                            label = { Text(if (count == 0) "Désactivé" else "$count titres") }
+                                        )
+                                    }
+                                }
+
+                                Text(
+                                    "Limite maximale du cache automatique (LRU) :",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    listOf(512, 1024, 2048, 4096, 8192).forEach { maxMb ->
+                                        FilterChip(
+                                            selected = sessionState.autoCacheMaxMb == maxMb,
+                                            onClick = { onSetAutoCacheMaxMb(maxMb) },
+                                            label = { Text(formatMbOrGb(maxMb)) }
+                                        )
+                                    }
+                                }
+
+                                Text(
+                                    "Cache auto : ${formatBytes(offlineState.autoBytes)} / ${formatMbOrGb(sessionState.autoCacheMaxMb)} (${offlineState.autoTracks.size} titres) • Manuel : ${formatBytes(offlineState.manualBytes)}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = ZikprTextMuted
                                 )
                             }
                         }
@@ -567,4 +703,10 @@ fun LibraryScreen(
             }
         }
     }
+}
+
+private fun formatMbOrGb(maxMb: Int): String = when {
+    maxMb >= 1024 && maxMb % 1024 == 0 -> "${maxMb / 1024} Go"
+    maxMb >= 1024 -> "${"%.1f".format(maxMb / 1024f)} Go"
+    else -> "$maxMb Mo"
 }

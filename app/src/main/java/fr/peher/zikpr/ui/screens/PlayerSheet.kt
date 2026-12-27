@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AllInclusive
+import androidx.compose.material.icons.rounded.Cached
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudDownload
@@ -96,6 +97,7 @@ fun PlayerSheet(
     container: AppContainer,
     starredPaths: Set<String>,
     downloadedPaths: Set<String>,
+    autoCachedPaths: Set<String> = emptySet(),
     downloadingPaths: Set<String>,
     lyrics: LyricsResponse?,
     lyricsLoading: Boolean,
@@ -171,6 +173,7 @@ fun PlayerSheet(
                 PlayerInnerTab.PLAYER -> {
                     val isStarred = starredPaths.contains(track.path)
                     val isDownloaded = downloadedPaths.contains(track.path)
+                    val isAutoCached = autoCachedPaths.contains(track.path)
                     val isDownloading = downloadingPaths.contains(track.path)
 
                     BoxWithConstraints(
@@ -362,12 +365,13 @@ fun PlayerSheet(
                         )
 
                         FilterChip(
-                            selected = isDownloaded,
+                            selected = isDownloaded || isAutoCached,
                             onClick = { if (!isDownloaded && !isDownloading) onDownloadTrack(track) },
                             leadingIcon = {
                                 when {
                                     isDownloading -> CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
                                     isDownloaded -> Icon(Icons.Rounded.CloudDone, null, tint = ZikprGreen, modifier = Modifier.size(18.dp))
+                                    isAutoCached -> Icon(Icons.Rounded.Cached, null, tint = ZikprPrimary, modifier = Modifier.size(18.dp))
                                     else -> Icon(Icons.Rounded.CloudDownload, null, modifier = Modifier.size(18.dp))
                                 }
                             },
@@ -376,6 +380,7 @@ fun PlayerSheet(
                                     when {
                                         isDownloading -> "Téléchargement..."
                                         isDownloaded -> "Hors-ligne ✓"
+                                        isAutoCached -> "Cache auto • Épingler"
                                         else -> "Télécharger"
                                     }
                                 )
