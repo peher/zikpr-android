@@ -539,16 +539,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun downloadTrackOffline(track: TrackDto) {
         val wasAuto = offlineCache.state.value.autoPaths.contains(track.path)
-        offlineCache.downloadTrack(track)
+        val res = offlineCache.downloadTrack(
+            track = track,
+            maxManualMb = sessionStore.current.manualCacheMaxMb
+        )
         showToast(
-            if (wasAuto) "Épinglé hors-ligne (manuel) : ${track.displayTitle}"
-            else "Téléchargement hors-ligne : ${track.displayTitle}"
+            when {
+                res.cacheFull ->
+                    "Cache manuel plein (${formatLimitMb(sessionStore.current.manualCacheMaxMb)}) — augmentez la limite dans Compte & Auto"
+                wasAuto && res.queuedCount > 0 ->
+                    "Épinglé hors-ligne (manuel) : ${track.displayTitle}"
+                res.queuedCount == 0 && res.alreadyCachedCount > 0 ->
+                    "Déjà hors-ligne : ${track.displayTitle}"
+                else ->
+                    "Téléchargement hors-ligne : ${track.displayTitle}"
+            }
         )
     }
 
     fun downloadTracksOffline(tracks: List<TrackDto>, label: String) {
-        offlineCache.downloadTracks(tracks)
-        showToast("Téléchargement hors-ligne lancé : $label (${tracks.size} titres)")
+        val maxMb = sessionStore.current.manualCacheMaxMb
+        val res = offlineCache.downloadTracks(
+            tracks = tracks,
+            label = label,
+            maxManualMb = maxMb
+        )
+        val msg = when {
+            res.cacheFull ->
+                "Cache manuel plein (${formatLimitMb(maxMb)}) — augmentez la limite dans Compte & Auto ou libérez de l'espace."
+            res.queuedCount == 0 && res.alreadyCachedCount > 0 ->
+                "« $label » est déjà entièrement hors-ligne (${res.alreadyCachedCount} titres)."
+            res.truncatedByLimit ->
+                "Téléchargement lancé : ${res.queuedCount} titre(s) retenu(s) jusqu'à la limite (${formatLimitMb(maxMb)})"
+            res.queuedCount > 0 ->
+                "Téléchargement hors-ligne lancé : $label (${res.queuedCount} titre${if (res.queuedCount > 1) "s" else ""})"
+            else -> "Aucun morceau à télécharger."
+        }
+        showToast(msg)
+    }
+
+    fun cancelOfflineDownloads() {
+        offlineCache.cancelManualDownloads()
+        showToast("Téléchargements hors-ligne annulés")
     }
 
     fun clearManualOffline() {
@@ -559,6 +591,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearAutoOffline() {
         offlineCache.clearAutoCache()
         showToast("Cache automatique vidé")
+    }
+
+    fun setManualCacheMaxMb(maxMb: Int) {
+        sessionStore.setManualCacheMaxMb(maxMb)
+    }
+
+    private fun formatLimitMb(maxMb: Int): String = when {
+        maxMb <= 0 -> "Illimité"
+        maxMb >= 1024 && maxMb % 1024 == 0 -> "${maxMb / 1024} Go"
+        maxMb >= 1024 -> "${"%.1f".format(maxMb / 1024f)} Go"
+        else -> "$maxMb Mo"
     }
 
     fun setAutoCachePreloadCount(count: Int) {

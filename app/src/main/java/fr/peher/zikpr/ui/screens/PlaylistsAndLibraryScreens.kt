@@ -43,6 +43,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -191,6 +192,8 @@ fun LibraryScreen(
     onRemoveOffline: (TrackDto) -> Unit,
     onClearManualOffline: () -> Unit,
     onClearAutoOffline: () -> Unit,
+    onCancelOfflineDownloads: () -> Unit,
+    onSetManualCacheMaxMb: (Int) -> Unit,
     onSetAutoCachePreloadCount: (Int) -> Unit,
     onSetAutoCacheMaxMb: (Int) -> Unit,
     onToggleAutoDj: () -> Unit,
@@ -406,8 +409,9 @@ fun LibraryScreen(
                                                 "${manualTracks.size} titre${if (manualTracks.size > 1) "s" else ""} épinglé${if (manualTracks.size > 1) "s" else ""}",
                                                 style = MaterialTheme.typography.titleMedium
                                             )
+                                            val capLbl = if (sessionState.manualCacheMaxMb <= 0) "Illimité" else formatMbOrGb(sessionState.manualCacheMaxMb)
                                             Text(
-                                                "Cache permanent : ${formatBytes(offlineState.manualBytes)}",
+                                                "Cache manuel : ${formatBytes(offlineState.manualBytes)} / $capLbl",
                                                 style = MaterialTheme.typography.bodyMedium
                                             )
                                         } else {
@@ -432,6 +436,51 @@ fun LibraryScreen(
                                         }
                                     }
                                 }
+                            }
+                            if (offlineManualMode && sessionState.manualCacheMaxMb > 0) {
+                                val manualLimitBytes = sessionState.manualCacheMaxMb.toLong() * 1024L * 1024L
+                                val manualRatio = (offlineState.manualBytes.toFloat() / manualLimitBytes.toFloat()).coerceIn(0f, 1f)
+                                LinearProgressIndicator(
+                                    progress = { manualRatio },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(4.dp)),
+                                    color = ZikprGreen
+                                )
+                            }
+                            if (offlineManualMode && offlineState.batchTotal > 0 && offlineState.downloadingPaths.isNotEmpty()) {
+                                val dlRatio = (offlineState.batchCompleted.toFloat() / offlineState.batchTotal.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        "Téléchargement ${offlineState.batchLabel ?: ""} : ${offlineState.batchCompleted} / ${offlineState.batchTotal}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = ZikprPrimary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(onClick = onCancelOfflineDownloads) {
+                                        Text("Annuler", color = ZikprSecondary)
+                                    }
+                                }
+                                LinearProgressIndicator(
+                                    progress = { dlRatio },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(5.dp)
+                                        .clip(RoundedCornerShape(4.dp)),
+                                    color = ZikprPrimary
+                                )
+                            }
+                            if (offlineManualMode && !offlineState.limitReachedNote.isNullOrBlank()) {
+                                Text(
+                                    offlineState.limitReachedNote.orEmpty(),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = ZikprSecondary
+                                )
                             }
                             if (!offlineManualMode) {
                                 LinearProgressIndicator(
@@ -555,12 +604,29 @@ fun LibraryScreen(
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Text(
-                                    "Cache automatique (préchargement DSub)",
+                                    "Gestion du cache (mode DSub)",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    "Morceaux suivants à précharger pendant la lecture :",
+                                    "Limite du cache manuel (playlists / albums épinglés) :",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    listOf(1024, 2048, 4096, 8192, 16384, 0).forEach { maxMb ->
+                                        FilterChip(
+                                            selected = sessionState.manualCacheMaxMb == maxMb,
+                                            onClick = { onSetManualCacheMaxMb(maxMb) },
+                                            label = { Text(if (maxMb == 0) "Illimité" else formatMbOrGb(maxMb)) }
+                                        )
+                                    }
+                                }
+
+                                Text(
+                                    "Morceaux suivants à précharger pendant la lecture (cache auto) :",
                                     style = MaterialTheme.typography.bodyMedium
                                 )
                                 FlowRow(
@@ -593,8 +659,9 @@ fun LibraryScreen(
                                     }
                                 }
 
+                                val manualCapTxt = if (sessionState.manualCacheMaxMb <= 0) "Illimité" else formatMbOrGb(sessionState.manualCacheMaxMb)
                                 Text(
-                                    "Cache auto : ${formatBytes(offlineState.autoBytes)} / ${formatMbOrGb(sessionState.autoCacheMaxMb)} (${offlineState.autoTracks.size} titres) • Manuel : ${formatBytes(offlineState.manualBytes)}",
+                                    "Cache manuel : ${formatBytes(offlineState.manualBytes)} / $manualCapTxt (${offlineState.manualTracks.size} titres)\nCache auto : ${formatBytes(offlineState.autoBytes)} / ${formatMbOrGb(sessionState.autoCacheMaxMb)} (${offlineState.autoTracks.size} titres)",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = ZikprTextMuted
                                 )

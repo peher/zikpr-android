@@ -13,7 +13,8 @@ data class SessionState(
     val displayName: String = "",
     val autoDjEnabled: Boolean = true,
     val autoCachePreloadCount: Int = DEFAULT_AUTO_CACHE_PRELOAD_COUNT,
-    val autoCacheMaxMb: Int = DEFAULT_AUTO_CACHE_MAX_MB
+    val autoCacheMaxMb: Int = DEFAULT_AUTO_CACHE_MAX_MB,
+    val manualCacheMaxMb: Int = DEFAULT_MANUAL_CACHE_MAX_MB
 ) {
     val isLoggedIn: Boolean get() = token.isNotBlank() && serverUrl.isNotBlank()
     val shownName: String get() = displayName.ifBlank { username.ifBlank { "Utilisateur" } }
@@ -22,6 +23,7 @@ data class SessionState(
         const val DEFAULT_SERVER_URL = "https://music.peher.fr"
         const val DEFAULT_AUTO_CACHE_PRELOAD_COUNT = 5
         const val DEFAULT_AUTO_CACHE_MAX_MB = 2048
+        const val DEFAULT_MANUAL_CACHE_MAX_MB = 2048
     }
 }
 
@@ -44,7 +46,9 @@ class SessionStore(context: Context) {
             autoCachePreloadCount = prefs.getInt(KEY_AUTO_CACHE_PRELOAD, SessionState.DEFAULT_AUTO_CACHE_PRELOAD_COUNT)
                 .coerceIn(0, 20),
             autoCacheMaxMb = prefs.getInt(KEY_AUTO_CACHE_MAX_MB, SessionState.DEFAULT_AUTO_CACHE_MAX_MB)
-                .coerceIn(128, 32768)
+                .coerceIn(128, 32768),
+            manualCacheMaxMb = prefs.getInt(KEY_MANUAL_CACHE_MAX_MB, SessionState.DEFAULT_MANUAL_CACHE_MAX_MB)
+                .let { if (it <= 0) 0 else it.coerceIn(512, 32768) }
         )
     }
 
@@ -87,6 +91,12 @@ class SessionStore(context: Context) {
         _state.value = _state.value.copy(autoCacheMaxMb = clamped)
     }
 
+    fun setManualCacheMaxMb(maxMb: Int) {
+        val clamped = if (maxMb <= 0) 0 else maxMb.coerceIn(512, 32768)
+        prefs.edit { putInt(KEY_MANUAL_CACHE_MAX_MB, clamped) }
+        _state.value = _state.value.copy(manualCacheMaxMb = clamped)
+    }
+
     fun clearAuth() {
         prefs.edit {
             remove(KEY_TOKEN)
@@ -108,6 +118,7 @@ class SessionStore(context: Context) {
         private const val KEY_AUTO_DJ = "auto_dj"
         private const val KEY_AUTO_CACHE_PRELOAD = "auto_cache_preload_count"
         private const val KEY_AUTO_CACHE_MAX_MB = "auto_cache_max_mb"
+        private const val KEY_MANUAL_CACHE_MAX_MB = "manual_cache_max_mb"
 
         fun normalizeUrl(raw: String): String {
             val trimmed = raw.trim().trimEnd('/')

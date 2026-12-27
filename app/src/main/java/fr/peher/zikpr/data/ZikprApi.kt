@@ -2,7 +2,9 @@ package fr.peher.zikpr.data
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -58,6 +60,11 @@ class ZikprApi(
             }
             chain.proceed(req)
         })
+        .build()
+
+    private val okHttpDownloadClient: OkHttpClient = okHttpClient.newBuilder()
+        .readTimeout(120, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
         .build()
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -308,24 +315,65 @@ class ZikprApi(
     suspend fun downloadToFile(url: String, destination: File): Long = withContext(Dispatchers.IO) {
         val parent = destination.parentFile
         if (parent != null && !parent.exists()) parent.mkdirs()
-        val tempFile = File(parent, "${destination.name}.part")
-        val req = Request.Builder().url(url).get().build()
-        okHttpClient.newCall(req).execute().use { res ->
-            if (!res.isSuccessful) {
-                throw ZikprApiException(res.code, "Échec du téléchargement HTTP ${res.code}")
-            }
-            val body = res.body ?: throw ZikprApiException(res.code, "Réponse vide")
-            body.byteStream().use { input ->
-                tempFile.outputStream().use { output ->
-                    input.copyTo(output, bufferSize = 32 * 1024)
+        var attempt = 0
+        while (true) {
+            attempt++
+            val tempFile = File(parent, "${destination.name}.part")
+            val call = okHttpDownloadClient.newCall(Request.Builder().url(url).get().build())
+            try {
+                val response = suspendCancellableCoroutine<Response> { cont ->
+                    cont.invokeOnCancellation { call.cancel() }
+                    call.enqueue(object : Callback {
+                        override fun onFailure(call: Call, e: IOException) {
+                            if (cont.isActive) cont.resumeWithException(e)
+                        }
+
+                        override fun onResponse(call: Call, response: Response) {
+                            if (cont.isActive) {
+                                cont.resume(response)
+                            } else {
+                                response.close()
+                            }
+                        }
+                    })
                 }
+                response.use { res ->
+                    if (!res.isSuccessful) {
+                        throw ZikprApiException(res.code, "Échec du téléchargement HTTP ${res.code}")
+                    }
+                    val body = res.body ?: throw ZikprApiException(res.code, "Réponse vide")
+                    body.byteStream().use { input ->
+                        tempFile.outputStream().use { output ->
+                            val buffer = ByteArray(32 * 1024)
+                            while (true) {
+                                ensureActive()
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                output.write(buffer, 0, read)
+                            }
+                            output.flush()
+                        }
+                    }
+                }
+                if (destination.exists()) destination.delete()
+                if (!tempFile.renameTo(destination)) {
+                    tempFile.copyTo(destination, overwrite = true)
+                    tempFile.delete()
+                }
+                return@withContext destination.length()
+            } catch (ce: CancellationException) {
+                call.cancel()
+                tempFile.delete()
+                throw ce
+            } catch (io: IOException) {
+                tempFile.delete()
+                if (attempt >= 2) throw io
+            } catch (t: Throwable) {
+                tempFile.delete()
+                throw t
             }
         }
-        if (destination.exists()) destination.delete()
-        if (!tempFile.renameTo(destination)) {
-            tempFile.copyTo(destination, overwrite = true)
-            tempFile.delete()
-        }
+        @Suppress("UNREACHABLE_CODE")
         destination.length()
     }
 }

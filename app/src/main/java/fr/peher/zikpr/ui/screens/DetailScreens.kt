@@ -22,32 +22,39 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import fr.peher.zikpr.AppContainer
 import fr.peher.zikpr.data.AlbumDetailResponse
 import fr.peher.zikpr.data.ArtistDetailResponse
+import fr.peher.zikpr.data.OfflineState
 import fr.peher.zikpr.data.PlaylistDetailResponse
 import fr.peher.zikpr.data.TrackDto
 import fr.peher.zikpr.ui.SimilarSheetState
@@ -57,6 +64,7 @@ import fr.peher.zikpr.ui.components.ZikprArtwork
 import fr.peher.zikpr.ui.components.formatBytes
 import fr.peher.zikpr.ui.components.formatDurationSeconds
 import fr.peher.zikpr.ui.theme.ZikprBg
+import fr.peher.zikpr.ui.theme.ZikprGreen
 import fr.peher.zikpr.ui.theme.ZikprPrimary
 import fr.peher.zikpr.ui.theme.ZikprRed
 import fr.peher.zikpr.ui.theme.ZikprSurface
@@ -68,7 +76,10 @@ private fun CollectionActionRow(
     onPlay: () -> Unit,
     onShuffle: () -> Unit,
     onAddToQueue: () -> Unit,
-    onDownloadOffline: () -> Unit
+    onDownloadOffline: () -> Unit,
+    allDownloaded: Boolean = false,
+    offlineState: OfflineState = OfflineState(),
+    onCancelDownloads: (() -> Unit)? = null
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -106,9 +117,54 @@ private fun CollectionActionRow(
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                Icon(Icons.Rounded.CloudDownload, null, modifier = Modifier.size(18.dp))
+                Icon(
+                    imageVector = if (allDownloaded) Icons.Rounded.CloudDone else Icons.Rounded.CloudDownload,
+                    contentDescription = null,
+                    tint = if (allDownloaded) ZikprGreen else ZikprPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
                 Spacer(Modifier.size(4.dp))
-                Text("Hors-ligne")
+                Text(if (allDownloaded) "Hors-ligne ✓" else "Hors-ligne")
+            }
+        }
+        if (offlineState.batchTotal > 0 && offlineState.downloadingPaths.isNotEmpty()) {
+            val ratio = (offlineState.batchCompleted.toFloat() / offlineState.batchTotal.coerceAtLeast(1).toFloat())
+                .coerceIn(0f, 1f)
+            Card(
+                colors = CardDefaults.cardColors(containerColor = ZikprSurface),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Téléchargement : ${offlineState.batchCompleted} / ${offlineState.batchTotal} titres",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (onCancelDownloads != null) {
+                            TextButton(onClick = onCancelDownloads) {
+                                Text("Annuler", color = ZikprRed)
+                            }
+                        }
+                    }
+                    LinearProgressIndicator(
+                        progress = { ratio },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                        color = ZikprPrimary
+                    )
+                }
             }
         }
     }
@@ -126,6 +182,8 @@ fun AlbumDetailScreen(
     downloadedPaths: Set<String>,
     autoCachedPaths: Set<String> = emptySet(),
     downloadingPaths: Set<String>,
+    offlineState: OfflineState = OfflineState(),
+    onCancelDownloads: () -> Unit = {},
     onBack: () -> Unit,
     onRetry: () -> Unit,
     onOpenArtist: (String) -> Unit,
@@ -228,7 +286,10 @@ fun AlbumDetailScreen(
                                 onPlay = { onPlayTracksAt(detail.tracks, 0, false) },
                                 onShuffle = { onPlayTracksAt(detail.tracks, 0, true) },
                                 onAddToQueue = { onAddToQueueAll(detail.tracks) },
-                                onDownloadOffline = { onDownloadAll(detail.tracks, detail.album) }
+                                onDownloadOffline = { onDownloadAll(detail.tracks, detail.album) },
+                                allDownloaded = detail.tracks.isNotEmpty() && detail.tracks.all { downloadedPaths.contains(it.path) },
+                                offlineState = offlineState,
+                                onCancelDownloads = onCancelDownloads
                             )
                         }
                     }
@@ -369,6 +430,8 @@ fun PlaylistDetailScreen(
     downloadedPaths: Set<String>,
     autoCachedPaths: Set<String> = emptySet(),
     downloadingPaths: Set<String>,
+    offlineState: OfflineState = OfflineState(),
+    onCancelDownloads: () -> Unit = {},
     onBack: () -> Unit,
     onRetry: () -> Unit,
     onPlayTracksAt: (List<TrackDto>, Int, Boolean) -> Unit,
@@ -435,7 +498,10 @@ fun PlaylistDetailScreen(
                                 onPlay = { onPlayTracksAt(detail.tracks, 0, false) },
                                 onShuffle = { onPlayTracksAt(detail.tracks, 0, true) },
                                 onAddToQueue = { onAddToQueueAll(detail.tracks) },
-                                onDownloadOffline = { onDownloadAll(detail.tracks, detail.playlist.name) }
+                                onDownloadOffline = { onDownloadAll(detail.tracks, detail.playlist.name) },
+                                allDownloaded = detail.tracks.isNotEmpty() && detail.tracks.all { downloadedPaths.contains(it.path) },
+                                offlineState = offlineState,
+                                onCancelDownloads = onCancelDownloads
                             )
                         }
                     }

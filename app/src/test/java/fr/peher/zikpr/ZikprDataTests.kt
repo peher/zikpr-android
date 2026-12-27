@@ -3,6 +3,7 @@ package fr.peher.zikpr
 import fr.peher.zikpr.data.AlbumDto
 import fr.peher.zikpr.data.AlbumsIndexResponse
 import fr.peher.zikpr.data.ArtistsIndexResponse
+import fr.peher.zikpr.data.OfflineCacheManager
 import fr.peher.zikpr.data.OfflineState
 import fr.peher.zikpr.data.OfflineTrack
 import fr.peher.zikpr.data.PlaylistDto
@@ -154,5 +155,49 @@ class ZikprDataTests {
         assertEquals(setOf("/m/manual.mp3"), state.manualPaths)
         assertEquals(setOf("/m/auto1.mp3", "/m/auto2.mp3"), state.autoPaths)
         assertEquals("/m/auto2.mp3", state.autoTracks.first().track.path)
+    }
+
+    @Test
+    fun manualBatchPlanQueuesAllTracksWithinCacheLimit() {
+        val fiveMb = 5L * 1024L * 1024L
+        val playlist = listOf(
+            TrackDto(path = "/m/1.mp3", title = "1", size = fiveMb),
+            TrackDto(path = "/m/2.mp3", title = "2", size = fiveMb),
+            TrackDto(path = "/m/3.mp3", title = "3", size = fiveMb),
+            TrackDto(path = "/m/4.mp3", title = "4", size = fiveMb),
+            TrackDto(path = "/m/2.mp3", title = "2dup", size = fiveMb) // doublon ignoré
+        )
+        val already = mapOf(
+            "/m/1.mp3" to OfflineTrack(
+                track = playlist[0],
+                audioFileName = "1.mp3",
+                byteSize = fiveMb,
+                isAuto = false
+            )
+        )
+
+        // Limite à 12 Mo avec 5 Mo déjà en manuel -> peut ajouter /m/2.mp3 (5 Mo) = 10 Mo, /m/3.mp3 (5 Mo) dépasserait
+        val capped = OfflineCacheManager.planManualBatch(
+            tracks = playlist,
+            currentTracks = already,
+            currentManualBytes = fiveMb,
+            audioExists = { true },
+            maxManualMb = 12
+        )
+        assertEquals(1, capped.alreadyManualCount)
+        assertEquals(listOf("/m/2.mp3"), capped.toDownload.map { it.path })
+        assertTrue(capped.truncatedByLimit)
+
+        // Sans limite (0 = illimité) -> sélectionne tous les titres restants dédupliqués
+        val unlimited = OfflineCacheManager.planManualBatch(
+            tracks = playlist,
+            currentTracks = already,
+            currentManualBytes = fiveMb,
+            audioExists = { true },
+            maxManualMb = 0
+        )
+        assertEquals(1, unlimited.alreadyManualCount)
+        assertEquals(listOf("/m/2.mp3", "/m/3.mp3", "/m/4.mp3"), unlimited.toDownload.map { it.path })
+        assertFalse(unlimited.truncatedByLimit)
     }
 }
