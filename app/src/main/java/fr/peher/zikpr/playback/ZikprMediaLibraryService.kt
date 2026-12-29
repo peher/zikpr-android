@@ -37,6 +37,7 @@ import fr.peher.zikpr.MainActivity
 import fr.peher.zikpr.R
 import fr.peher.zikpr.ZikprApp
 import fr.peher.zikpr.data.OfflineCacheManager
+import fr.peher.zikpr.data.SavedPlaybackState
 import fr.peher.zikpr.data.TrackDto
 import fr.peher.zikpr.widget.ZikprPlayerWidgetProvider
 import kotlinx.coroutines.CancellationException
@@ -45,7 +46,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.guava.future
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -59,6 +62,7 @@ class ZikprMediaLibraryService : MediaLibraryService() {
         const val ACTION_TOGGLE_STAR = "fr.peher.zikpr.ACTION_TOGGLE_STAR"
         const val ACTION_TOGGLE_AUTO_DJ = "fr.peher.zikpr.ACTION_TOGGLE_AUTO_DJ"
         const val ACTION_PLAY_SIMILAR = "fr.peher.zikpr.ACTION_PLAY_SIMILAR"
+        const val ACTION_PLAY_RANDOM_MIX = "fr.peher.zikpr.ACTION_PLAY_RANDOM_MIX"
         const val ACTION_REFRESH_CUSTOM_LAYOUT = "fr.peher.zikpr.ACTION_REFRESH_CUSTOM_LAYOUT"
         const val ACTION_REFRESH_PRELOAD = "fr.peher.zikpr.ACTION_REFRESH_PRELOAD"
         const val ACTION_WIDGET_RESUME_OR_MIX = "fr.peher.zikpr.ACTION_WIDGET_RESUME_OR_MIX"
@@ -90,10 +94,18 @@ class ZikprMediaLibraryService : MediaLibraryService() {
     private val cmdToggleStar = SessionCommand(ACTION_TOGGLE_STAR, Bundle.EMPTY)
     private val cmdToggleAutoDj = SessionCommand(ACTION_TOGGLE_AUTO_DJ, Bundle.EMPTY)
     private val cmdPlaySimilar = SessionCommand(ACTION_PLAY_SIMILAR, Bundle.EMPTY)
+    private val cmdPlayRandomMix = SessionCommand(ACTION_PLAY_RANDOM_MIX, Bundle.EMPTY)
     private val cmdRefreshLayout = SessionCommand(ACTION_REFRESH_CUSTOM_LAYOUT, Bundle.EMPTY)
     private val cmdRefreshPreload = SessionCommand(ACTION_REFRESH_PRELOAD, Bundle.EMPTY)
     private val cmdWidgetResume = SessionCommand(ACTION_WIDGET_RESUME_OR_MIX, Bundle.EMPTY)
     private var widgetCoverJob: Job? = null
+    private var widgetProgressJob: Job? = null
+    private var persistJob: Job? = null
+    @Volatile
+    private var hasCompletedRestore = false
+    @Volatile
+    private var currentQueueLabel: String = ""
+    private var lastReportedPlayPath: String? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -132,6 +144,9 @@ class ZikprMediaLibraryService : MediaLibraryService() {
             .setCustomLayout(buildCustomButtons())
             .build()
 
+        // Restaure automatiquement la dernière file (mix aléatoire, album, playlist) sans relancer l'audio
+        restoreSavedPlaybackStateOnStartup()
+
         // Précharge la liste des favoris en arrière-plan si déjà connecté
         if (container.sessionStore.current.isLoggedIn) {
             serviceScope.launch(Dispatchers.IO) {
@@ -139,7 +154,10 @@ class ZikprMediaLibraryService : MediaLibraryService() {
                     val starred = container.api.getStarred()
                     container.starredPaths.addAll(starred.trackPaths)
                     container.registerTracks(starred.tracks)
-                    withContext(Dispatchers.Main) { updateCustomLayout() }
+                    withContext(Dispatchers.Main) {
+                        updateCustomLayout()
+                        refreshWidgetFlags()
+                    }
                 }
             }
         }
@@ -148,9 +166,19 @@ class ZikprMediaLibraryService : MediaLibraryService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
         mediaSession
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        persistPlaybackStateSync()
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         widgetCoverJob?.cancel()
-        ZikprPlayerWidgetProvider.updatePlayStateOnly(this, false)
+        widgetProgressJob?.cancel()
+        persistJob?.cancel()
+        persistPlaybackStateSync()
+        val pos = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
+        val dur = runCatching { resolveCurrentDurationMs() }.getOrDefault(0L)
+        ZikprPlayerWidgetProvider.updatePlayStateOnly(this, false, pos, dur)
         mediaSession?.run {
             player.removeListener(playerListener)
             player.release()
@@ -207,6 +235,150 @@ class ZikprMediaLibraryService : MediaLibraryService() {
         mediaSession?.setCustomLayout(buildCustomButtons())
     }
 
+    private fun resolveCurrentDurationMs(): Long {
+        val pDur = player.duration
+        if (pDur > 0L) return pDur
+        val path = currentTrackPath()
+        val trackDur = path?.let { container.trackRegistry[it]?.duration } ?: 0.0
+        if (trackDur > 0.0) return (trackDur * 1000.0).toLong()
+        return (player.currentMediaItem?.mediaMetadata?.durationMs ?: 0L).coerceAtLeast(0L)
+    }
+
+    private fun refreshWidgetFlags() {
+        val path = currentTrackPath()
+        val isStarred = path != null && container.starredPaths.contains(path)
+        ZikprPlayerWidgetProvider.updateFlagsOnly(
+            context = this,
+            isStarred = isStarred,
+            autoDjEnabled = container.sessionStore.current.autoDjEnabled,
+            queueLabel = currentQueueLabel
+        )
+    }
+
+    private fun updateWidgetProgressTicker(isPlaying: Boolean) {
+        if (isPlaying && ZikprPlayerWidgetProvider.hasWidgets(this)) {
+            if (widgetProgressJob?.isActive == true) return
+            widgetProgressJob = serviceScope.launch {
+                while (isActive && player.isPlaying) {
+                    delay(5000L)
+                    if (!player.isPlaying || !ZikprPlayerWidgetProvider.hasWidgets(this@ZikprMediaLibraryService)) break
+                    ZikprPlayerWidgetProvider.updateProgressOnly(
+                        context = this@ZikprMediaLibraryService,
+                        positionMs = player.currentPosition.coerceAtLeast(0L),
+                        durationMs = resolveCurrentDurationMs(),
+                        isPlaying = true
+                    )
+                }
+            }
+        } else {
+            widgetProgressJob?.cancel()
+            widgetProgressJob = null
+        }
+    }
+
+    private fun updatePersistTicker(isPlaying: Boolean) {
+        if (isPlaying) {
+            if (persistJob?.isActive == true) return
+            persistJob = serviceScope.launch {
+                while (isActive && player.isPlaying) {
+                    delay(10_000L)
+                    if (!player.isPlaying) break
+                    persistPlaybackStateAsync()
+                }
+            }
+        } else {
+            persistJob?.cancel()
+            persistJob = null
+        }
+    }
+
+    private fun capturePlaybackState(): SavedPlaybackState? {
+        val count = player.mediaItemCount
+        if (count == 0) return null
+        val tracks = buildList(count) {
+            for (i in 0 until count) {
+                MediaItemMapper.mediaItemToTrackFallback(player.getMediaItemAt(i), container)?.let(::add)
+            }
+        }
+        if (tracks.isEmpty()) return null
+        val idx = player.currentMediaItemIndex.coerceIn(0, tracks.lastIndex)
+        return SavedPlaybackState(
+            tracks = tracks,
+            currentIndex = idx,
+            positionMs = player.currentPosition.coerceAtLeast(0L),
+            shuffleEnabled = player.shuffleModeEnabled,
+            repeatMode = player.repeatMode,
+            queueLabel = currentQueueLabel,
+            savedAtMs = System.currentTimeMillis()
+        )
+    }
+
+    private fun persistPlaybackStateAsync() {
+        val count = player.mediaItemCount
+        if (count == 0) {
+            if (hasCompletedRestore) {
+                serviceScope.launch(Dispatchers.IO) { container.playbackQueueStore.clear() }
+            }
+            return
+        }
+        val snapshot = capturePlaybackState() ?: return
+        hasCompletedRestore = true
+        serviceScope.launch(Dispatchers.IO) {
+            container.playbackQueueStore.save(snapshot)
+        }
+    }
+
+    private fun persistPlaybackStateSync() {
+        val count = player.mediaItemCount
+        if (count == 0) {
+            if (hasCompletedRestore) container.playbackQueueStore.clear()
+            return
+        }
+        val snapshot = capturePlaybackState() ?: return
+        hasCompletedRestore = true
+        container.playbackQueueStore.save(snapshot)
+    }
+
+    private fun restoreSavedPlaybackStateOnStartup() {
+        serviceScope.launch {
+            val saved = withContext(Dispatchers.IO) { container.playbackQueueStore.load() }
+            if (player.mediaItemCount > 0) {
+                hasCompletedRestore = true
+                return@launch
+            }
+            if (saved != null && saved.tracks.isNotEmpty()) {
+                currentQueueLabel = saved.queueLabel
+                container.registerTracks(saved.tracks)
+                val mapped = saved.tracks.map { MediaItemMapper.trackToPlayableMediaItem(it, container) }
+                val safeIdx = saved.currentIndex.coerceIn(0, mapped.lastIndex)
+                val safePos = saved.positionMs.coerceAtLeast(0L)
+                lastReportedPlayPath = null
+                player.shuffleModeEnabled = saved.shuffleEnabled
+                player.repeatMode = saved.repeatMode
+                player.playWhenReady = false
+                player.setMediaItems(mapped, safeIdx, safePos)
+                player.prepare()
+                hasCompletedRestore = true
+                updateCustomLayout()
+                refreshWidgetForMediaItem(player.currentMediaItem)
+            } else {
+                hasCompletedRestore = true
+            }
+        }
+    }
+
+    private fun reportCurrentPlayIfNeeded() {
+        if (!player.playWhenReady && !player.isPlaying) return
+        val path = currentTrackPath() ?: return
+        if (path == lastReportedPlayPath) return
+        lastReportedPlayPath = path
+        container.offlineCache.markAccessed(path)
+        val client = if (isAndroidAutoConnected()) "Android Auto" else "Android"
+        serviceScope.launch(Dispatchers.IO) {
+            container.api.reportPlay(path, client)
+        }
+    }
+
     private fun refreshWidgetForMediaItem(mediaItem: MediaItem?) {
         widgetCoverJob?.cancel()
         if (mediaItem == null || player.mediaItemCount == 0) {
@@ -215,7 +387,13 @@ class ZikprMediaLibraryService : MediaLibraryService() {
                 trackPath = null,
                 title = null,
                 artist = null,
+                album = "",
+                queueLabel = "",
                 isPlaying = false,
+                isStarred = false,
+                autoDjEnabled = container.sessionStore.current.autoDjEnabled,
+                positionMs = 0L,
+                durationMs = 0L,
                 coverBitmap = null
             )
             return
@@ -223,14 +401,25 @@ class ZikprMediaLibraryService : MediaLibraryService() {
         val path = MediaIds.extractTrackPath(mediaItem)
         val title = mediaItem.mediaMetadata.title?.toString()
         val artist = mediaItem.mediaMetadata.artist?.toString()
+        val album = mediaItem.mediaMetadata.albumTitle?.toString().orEmpty()
         val playing = player.isPlaying
+        val isStarred = path != null && container.starredPaths.contains(path)
+        val autoDj = container.sessionStore.current.autoDjEnabled
+        val posMs = player.currentPosition.coerceAtLeast(0L)
+        val durMs = resolveCurrentDurationMs()
 
         ZikprPlayerWidgetProvider.updateWidgetState(
             context = this,
             trackPath = path,
             title = title,
             artist = artist,
+            album = album,
+            queueLabel = currentQueueLabel,
             isPlaying = playing,
+            isStarred = isStarred,
+            autoDjEnabled = autoDj,
+            positionMs = posMs,
+            durationMs = durMs,
             keepExistingCover = true
         )
 
@@ -241,7 +430,7 @@ class ZikprMediaLibraryService : MediaLibraryService() {
                     if (localCover != null) {
                         BitmapFactory.decodeFile(localCover.absolutePath)
                     } else {
-                        container.api.coverUrl(path, size = 256)?.let { container.api.fetchBitmap(it) }
+                        container.api.coverUrl(path, size = 384)?.let { container.api.fetchBitmap(it) }
                     }
                 }
                 if (bmp != null && currentTrackPath() == path) {
@@ -250,7 +439,13 @@ class ZikprMediaLibraryService : MediaLibraryService() {
                         trackPath = path,
                         title = title,
                         artist = artist,
+                        album = album,
+                        queueLabel = currentQueueLabel,
                         isPlaying = player.isPlaying,
+                        isStarred = container.starredPaths.contains(path),
+                        autoDjEnabled = container.sessionStore.current.autoDjEnabled,
+                        positionMs = player.currentPosition.coerceAtLeast(0L),
+                        durationMs = resolveCurrentDurationMs(),
                         coverBitmap = bmp
                     )
                 }
@@ -263,31 +458,83 @@ class ZikprMediaLibraryService : MediaLibraryService() {
             updateCustomLayout()
             refreshWidgetForMediaItem(mediaItem)
             triggerAutoPreload(mediaItem)
-            val path = mediaItem?.let(MediaIds::extractTrackPath) ?: return
-            container.offlineCache.markAccessed(path)
-            val client = if (isAndroidAutoConnected()) "Android Auto" else "Android"
-            serviceScope.launch(Dispatchers.IO) {
-                container.api.reportPlay(path, client)
+            if (!player.playWhenReady && !player.isPlaying) {
+                lastReportedPlayPath = null
+            } else {
+                reportCurrentPlayIfNeeded()
+            }
+            if (mediaItem != null) {
+                persistPlaybackStateAsync()
             }
             maybeFetchAutoDjNext()
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            ZikprPlayerWidgetProvider.updatePlayStateOnly(this@ZikprMediaLibraryService, isPlaying)
+            ZikprPlayerWidgetProvider.updatePlayStateOnly(
+                context = this@ZikprMediaLibraryService,
+                isPlaying = isPlaying,
+                positionMs = player.currentPosition.coerceAtLeast(0L),
+                durationMs = resolveCurrentDurationMs()
+            )
+            updateWidgetProgressTicker(isPlaying)
+            updatePersistTicker(isPlaying)
+            if (isPlaying) {
+                reportCurrentPlayIfNeeded()
+            }
+            persistPlaybackStateAsync()
         }
 
         override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
             if (player.mediaItemCount == 0) {
+                if (hasCompletedRestore) {
+                    currentQueueLabel = ""
+                    lastReportedPlayPath = null
+                    persistPlaybackStateAsync()
+                }
                 refreshWidgetForMediaItem(null)
             } else {
                 triggerAutoPreload(player.currentMediaItem)
+                if (hasCompletedRestore) persistPlaybackStateAsync()
             }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED) {
+                if (player.mediaItemCount > 0) {
+                    ZikprPlayerWidgetProvider.updateProgressOnly(
+                        context = this@ZikprMediaLibraryService,
+                        positionMs = player.currentPosition.coerceAtLeast(0L),
+                        durationMs = resolveCurrentDurationMs(),
+                        isPlaying = player.isPlaying
+                    )
+                }
                 maybeFetchAutoDjNext()
+                if (hasCompletedRestore) persistPlaybackStateAsync()
             }
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int
+        ) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK && player.mediaItemCount > 0) {
+                ZikprPlayerWidgetProvider.updateProgressOnly(
+                    context = this@ZikprMediaLibraryService,
+                    positionMs = newPosition.positionMs.coerceAtLeast(0L),
+                    durationMs = resolveCurrentDurationMs(),
+                    isPlaying = player.isPlaying
+                )
+                if (hasCompletedRestore) persistPlaybackStateAsync()
+            }
+        }
+
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+            if (hasCompletedRestore) persistPlaybackStateAsync()
+        }
+
+        override fun onRepeatModeChanged(repeatMode: Int) {
+            if (hasCompletedRestore) persistPlaybackStateAsync()
         }
     }
 
@@ -732,6 +979,8 @@ class ZikprMediaLibraryService : MediaLibraryService() {
                     container.api.getQuickMix(kind, count = 40).tracks
                 }
                 if (mixTracks.isNotEmpty()) {
+                    currentQueueLabel = QUICK_MIX_ENTRIES.firstOrNull { it.first == kind }?.second?.first ?: "Mix aléatoire"
+                    hasCompletedRestore = true
                     container.registerTracks(mixTracks)
                     val mapped = mixTracks.map { MediaItemMapper.trackToPlayableMediaItem(it, container) }
                     return MediaSession.MediaItemsWithStartPosition(mapped, 0, 0L)
@@ -742,6 +991,8 @@ class ZikprMediaLibraryService : MediaLibraryService() {
             if (id == MediaIds.PLAY_OFFLINE_ALL) {
                 val offlineTracks = container.offlineCache.state.value.orderedTracks.map { it.track }.shuffled()
                 if (offlineTracks.isNotEmpty()) {
+                    currentQueueLabel = "Hors-ligne"
+                    hasCompletedRestore = true
                     container.registerTracks(offlineTracks)
                     val mapped = offlineTracks.map { MediaItemMapper.trackToPlayableMediaItem(it, container) }
                     return MediaSession.MediaItemsWithStartPosition(mapped, 0, 0L)
@@ -755,6 +1006,8 @@ class ZikprMediaLibraryService : MediaLibraryService() {
                     val (parentId, targetPath) = parsed
                     val siblings = folderTracksCache[parentId]
                     if (!siblings.isNullOrEmpty()) {
+                        currentQueueLabel = ""
+                        hasCompletedRestore = true
                         val idx = siblings.indexOfFirst { it.path == targetPath }.coerceAtLeast(0)
                         val mapped = siblings.map { MediaItemMapper.trackToPlayableMediaItem(it, container) }
                         return MediaSession.MediaItemsWithStartPosition(mapped, idx, 0L)
@@ -783,6 +1036,8 @@ class ZikprMediaLibraryService : MediaLibraryService() {
                     else -> emptyList()
                 }
                 if (resolvedTracks.isNotEmpty()) {
+                    currentQueueLabel = ""
+                    hasCompletedRestore = true
                     container.registerTracks(resolvedTracks)
                     val mapped = resolvedTracks.map { MediaItemMapper.trackToPlayableMediaItem(it, container) }
                     return MediaSession.MediaItemsWithStartPosition(mapped, 0, 0L)
@@ -806,6 +1061,10 @@ class ZikprMediaLibraryService : MediaLibraryService() {
             }
         }
 
+        if (resolved.isNotEmpty()) {
+            currentQueueLabel = ""
+            hasCompletedRestore = true
+        }
         val clampedIdx = if (resolved.isEmpty()) 0 else startIndex.coerceIn(0, resolved.size - 1)
         return MediaSession.MediaItemsWithStartPosition(resolved, clampedIdx, startPositionMs.coerceAtLeast(0L))
     }
@@ -820,6 +1079,7 @@ class ZikprMediaLibraryService : MediaLibraryService() {
                 .add(cmdToggleStar)
                 .add(cmdToggleAutoDj)
                 .add(cmdPlaySimilar)
+                .add(cmdPlayRandomMix)
                 .add(cmdRefreshLayout)
                 .add(cmdRefreshPreload)
                 .add(cmdWidgetResume)
@@ -848,6 +1108,7 @@ class ZikprMediaLibraryService : MediaLibraryService() {
                     val newState = !container.starredPaths.contains(path)
                     container.updateStarredPath(path, newState)
                     updateCustomLayout()
+                    refreshWidgetFlags()
                     launch(Dispatchers.IO) {
                         runCatching { container.api.setStarred("track", path, newState) }
                     }
@@ -858,6 +1119,7 @@ class ZikprMediaLibraryService : MediaLibraryService() {
                     val next = !container.sessionStore.current.autoDjEnabled
                     container.sessionStore.setAutoDjEnabled(next)
                     updateCustomLayout()
+                    refreshWidgetFlags()
                     if (next) maybeFetchAutoDjNext()
                     SessionResult(SessionResult.RESULT_SUCCESS)
                 }
@@ -881,17 +1143,45 @@ class ZikprMediaLibraryService : MediaLibraryService() {
                     if (similarTracks.isEmpty()) {
                         SessionResult(SessionError.ERROR_IO)
                     } else {
+                        currentQueueLabel = "Titres similaires"
+                        hasCompletedRestore = true
                         container.registerTracks(similarTracks)
                         val mapped = similarTracks.map { MediaItemMapper.trackToPlayableMediaItem(it, container) }
                         player.setMediaItems(mapped, 0, 0L)
                         player.prepare()
                         player.play()
+                        persistPlaybackStateAsync()
+                        SessionResult(SessionResult.RESULT_SUCCESS)
+                    }
+                }
+
+                ACTION_PLAY_RANDOM_MIX -> {
+                    val tracks = withContext(Dispatchers.IO) {
+                        val net = if (container.sessionStore.current.isLoggedIn) {
+                            runCatching { container.api.getQuickMix("random", count = 40).tracks }.getOrDefault(emptyList())
+                        } else emptyList()
+                        net.ifEmpty {
+                            container.offlineCache.state.value.orderedTracks.map { it.track }.shuffled()
+                        }
+                    }
+                    if (tracks.isEmpty()) {
+                        SessionResult(SessionError.ERROR_INVALID_STATE)
+                    } else {
+                        currentQueueLabel = "Mix aléatoire"
+                        hasCompletedRestore = true
+                        container.registerTracks(tracks)
+                        val mapped = tracks.map { MediaItemMapper.trackToPlayableMediaItem(it, container) }
+                        player.setMediaItems(mapped, 0, 0L)
+                        player.prepare()
+                        player.play()
+                        persistPlaybackStateAsync()
                         SessionResult(SessionResult.RESULT_SUCCESS)
                     }
                 }
 
                 ACTION_REFRESH_CUSTOM_LAYOUT -> {
                     updateCustomLayout()
+                    refreshWidgetFlags()
                     SessionResult(SessionResult.RESULT_SUCCESS)
                 }
 
@@ -905,9 +1195,24 @@ class ZikprMediaLibraryService : MediaLibraryService() {
                         player.play()
                         return@future SessionResult(SessionResult.RESULT_SUCCESS)
                     }
+                    val saved = withContext(Dispatchers.IO) { container.playbackQueueStore.load() }
+                    if (saved != null && saved.tracks.isNotEmpty()) {
+                        currentQueueLabel = saved.queueLabel
+                        hasCompletedRestore = true
+                        container.registerTracks(saved.tracks)
+                        val mapped = saved.tracks.map { MediaItemMapper.trackToPlayableMediaItem(it, container) }
+                        val safeIdx = saved.currentIndex.coerceIn(0, mapped.lastIndex)
+                        val safePos = saved.positionMs.coerceAtLeast(0L)
+                        player.shuffleModeEnabled = saved.shuffleEnabled
+                        player.repeatMode = saved.repeatMode
+                        player.setMediaItems(mapped, safeIdx, safePos)
+                        player.prepare()
+                        player.play()
+                        return@future SessionResult(SessionResult.RESULT_SUCCESS)
+                    }
                     val tracks = withContext(Dispatchers.IO) {
                         val net = if (container.sessionStore.current.isLoggedIn) {
-                            runCatching { container.api.getQuickMix("random", count = 35).tracks }.getOrDefault(emptyList())
+                            runCatching { container.api.getQuickMix("random", count = 40).tracks }.getOrDefault(emptyList())
                         } else emptyList()
                         net.ifEmpty {
                             container.offlineCache.state.value.orderedTracks.map { it.track }.shuffled()
@@ -916,11 +1221,14 @@ class ZikprMediaLibraryService : MediaLibraryService() {
                     if (tracks.isEmpty()) {
                         SessionResult(SessionError.ERROR_INVALID_STATE)
                     } else {
+                        currentQueueLabel = "Mix aléatoire"
+                        hasCompletedRestore = true
                         container.registerTracks(tracks)
                         val mapped = tracks.map { MediaItemMapper.trackToPlayableMediaItem(it, container) }
                         player.setMediaItems(mapped, 0, 0L)
                         player.prepare()
                         player.play()
+                        persistPlaybackStateAsync()
                         SessionResult(SessionResult.RESULT_SUCCESS)
                     }
                 }
@@ -1065,6 +1373,58 @@ class ZikprMediaLibraryService : MediaLibraryService() {
             startPositionMs: Long
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = serviceScope.future {
             resolveMediaItemsWithContext(mediaItems, startIndex, startPositionMs)
+        }
+
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            isForPlayback: Boolean
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = serviceScope.future {
+            if (player.mediaItemCount > 0) {
+                val items = buildList {
+                    for (i in 0 until player.mediaItemCount) add(player.getMediaItemAt(i))
+                }
+                val idx = player.currentMediaItemIndex.coerceIn(0, items.lastIndex)
+                return@future MediaSession.MediaItemsWithStartPosition(
+                    items,
+                    idx,
+                    player.currentPosition.coerceAtLeast(0L)
+                )
+            }
+
+            val saved = withContext(Dispatchers.IO) { container.playbackQueueStore.load() }
+            if (saved != null && saved.tracks.isNotEmpty()) {
+                currentQueueLabel = saved.queueLabel
+                hasCompletedRestore = true
+                container.registerTracks(saved.tracks)
+                val mapped = saved.tracks.map { MediaItemMapper.trackToPlayableMediaItem(it, container) }
+                val safeIdx = saved.currentIndex.coerceIn(0, mapped.lastIndex)
+                val safePos = saved.positionMs.coerceAtLeast(0L)
+                player.shuffleModeEnabled = saved.shuffleEnabled
+                player.repeatMode = saved.repeatMode
+                return@future MediaSession.MediaItemsWithStartPosition(mapped, safeIdx, safePos)
+            }
+
+            if (!isForPlayback) {
+                return@future MediaSession.MediaItemsWithStartPosition(emptyList(), 0, 0L)
+            }
+
+            val fallbackTracks = withContext(Dispatchers.IO) {
+                val net = if (container.sessionStore.current.isLoggedIn) {
+                    runCatching { container.api.getQuickMix("random", count = 40).tracks }.getOrDefault(emptyList())
+                } else emptyList()
+                net.ifEmpty {
+                    container.offlineCache.state.value.orderedTracks.map { it.track }.shuffled()
+                }
+            }
+            if (fallbackTracks.isNotEmpty()) {
+                currentQueueLabel = "Mix aléatoire"
+                hasCompletedRestore = true
+                container.registerTracks(fallbackTracks)
+                val mapped = fallbackTracks.map { MediaItemMapper.trackToPlayableMediaItem(it, container) }
+                return@future MediaSession.MediaItemsWithStartPosition(mapped, 0, 0L)
+            }
+            MediaSession.MediaItemsWithStartPosition(emptyList(), 0, 0L)
         }
     }
 }

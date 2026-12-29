@@ -5,6 +5,7 @@ import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import fr.peher.zikpr.data.OfflineCacheManager
+import fr.peher.zikpr.data.PlaybackQueueStore
 import fr.peher.zikpr.data.SessionStore
 import fr.peher.zikpr.data.TrackDto
 import fr.peher.zikpr.data.ZikprApi
@@ -16,6 +17,7 @@ class AppContainer(val app: Application) {
     val sessionStore = SessionStore(app)
     val api = ZikprApi(sessionStore)
     val offlineCache = OfflineCacheManager(app, api)
+    val playbackQueueStore = PlaybackQueueStore(app)
     val trackRegistry = ConcurrentHashMap<String, TrackDto>()
     val starredPaths = ConcurrentHashMap.newKeySet<String>()
 

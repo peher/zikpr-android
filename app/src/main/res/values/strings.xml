@@ -2,8 +2,12 @@
 <resources>
     <string name="app_name">zikPR</string>
     <string name="widget_name">zikPR Lecteur</string>
-    <string name="widget_idle_subtitle">Appuyez sur ▶ pour écouter</string>
+    <string name="widget_idle_subtitle">Appuyez sur ▶ pour reprendre ou mixer</string>
     <string name="widget_prev">Morceau précédent</string>
     <string name="widget_play_pause">Lecture / Pause</string>
     <string name="widget_next">Morceau suivant</string>
+    <string name="widget_favorite">Favori</string>
+    <string name="widget_shuffle_mix">Mix aléatoire</string>
+    <string name="widget_similar">Titre similaire</string>
+    <string name="widget_auto_dj">Radio infinie</string>
 </resources>

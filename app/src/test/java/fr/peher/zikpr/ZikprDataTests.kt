@@ -6,10 +6,13 @@ import fr.peher.zikpr.data.ArtistsIndexResponse
 import fr.peher.zikpr.data.OfflineCacheManager
 import fr.peher.zikpr.data.OfflineState
 import fr.peher.zikpr.data.OfflineTrack
+import fr.peher.zikpr.data.PlaybackQueueStore
 import fr.peher.zikpr.data.PlaylistDto
+import fr.peher.zikpr.data.SavedPlaybackState
 import fr.peher.zikpr.data.SessionStore
 import fr.peher.zikpr.data.TrackDto
 import fr.peher.zikpr.playback.MediaIds
+import fr.peher.zikpr.widget.ZikprPlayerWidgetProvider
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -199,5 +202,50 @@ class ZikprDataTests {
         assertEquals(1, unlimited.alreadyManualCount)
         assertEquals(listOf("/m/2.mp3", "/m/3.mp3", "/m/4.mp3"), unlimited.toDownload.map { it.path })
         assertFalse(unlimited.truncatedByLimit)
+    }
+
+    @Test
+    fun playbackQueueSnapshotRoundTripsAndTrimsAroundCurrentIndex() {
+        val tracks = (0 until 250).map { i ->
+            TrackDto(
+                path = "/music/Artiste été/Album #$i/01 - Morceau $i.mp3",
+                title = "Morceau $i",
+                artist = "Artiste été",
+                album = "Album #$i",
+                duration = 185.5
+            )
+        }
+        val state = SavedPlaybackState(
+            tracks = tracks,
+            currentIndex = 120,
+            positionMs = 42_500L,
+            shuffleEnabled = true,
+            repeatMode = 2,
+            queueLabel = "Mix aléatoire",
+            savedAtMs = 1_700_000_000_000L
+        )
+        val trimmed = PlaybackQueueStore.trimSnapshot(state, maxTracks = 200, keepBefore = 40)
+        assertEquals(200, trimmed.tracks.size)
+        // 250 - 80 = 170 < 200 -> la fenêtre est reculée à [50..249], donc index 120 -> 70
+        assertEquals(70, trimmed.currentIndex)
+        assertEquals("/music/Artiste été/Album #120/01 - Morceau 120.mp3", trimmed.tracks[trimmed.currentIndex].path)
+        assertEquals(42_500L, trimmed.positionMs)
+
+        val trimmedMiddle = PlaybackQueueStore.trimSnapshot(state.copy(currentIndex = 45), maxTracks = 200, keepBefore = 40)
+        assertEquals(200, trimmedMiddle.tracks.size)
+        assertEquals(40, trimmedMiddle.currentIndex)
+        assertEquals("/music/Artiste été/Album #45/01 - Morceau 45.mp3", trimmedMiddle.tracks[trimmedMiddle.currentIndex].path)
+
+        val encoded = PlaybackQueueStore.encode(trimmed)
+        val decoded = PlaybackQueueStore.decode(encoded)
+        assertEquals(trimmed, decoded)
+        assertEquals(null, PlaybackQueueStore.decode("not json"))
+        assertEquals(null, PlaybackQueueStore.decode(""))
+
+        // Vérifie aussi les utilitaires du widget (temps et barre de progression)
+        assertEquals("0:42", ZikprPlayerWidgetProvider.formatWidgetTime(42_500L))
+        assertEquals("1:02:05", ZikprPlayerWidgetProvider.formatWidgetTime(3_725_000L))
+        assertEquals(500, ZikprPlayerWidgetProvider.computeProgressPermille(90_000L, 180_000L))
+        assertEquals(0, ZikprPlayerWidgetProvider.computeProgressPermille(10_000L, 0L))
     }
 }
