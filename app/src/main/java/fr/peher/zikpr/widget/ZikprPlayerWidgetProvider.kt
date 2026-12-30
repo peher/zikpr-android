@@ -464,7 +464,7 @@ class ZikprPlayerWidgetProvider : AppWidgetProvider() {
             if (coverBitmap != null) {
                 views.setImageViewBitmap(R.id.widget_cover, coverBitmap)
             } else {
-                views.setImageViewResource(R.id.widget_cover, R.drawable.ic_zikpr_music)
+                views.setImageViewResource(R.id.widget_cover, R.drawable.zikpr_logo)
             }
 
             if (mode != LayoutMode.COMPACT) {

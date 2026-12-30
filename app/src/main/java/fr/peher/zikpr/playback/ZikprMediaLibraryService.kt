@@ -1513,7 +1513,7 @@ private class ZikprBitmapLoader(
 
     override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> = scope.future(Dispatchers.IO) {
         loadBitmapSync(uri)
-            ?: ZikprArtworkProvider.renderIconBitmap(context, R.drawable.ic_zikpr_music)
+            ?: ZikprArtworkProvider.renderIconBitmap(context, R.drawable.zikpr_logo)
     }
 
     override fun loadBitmapFromMetadata(metadata: MediaMetadata): ListenableFuture<Bitmap> =
@@ -1524,7 +1524,7 @@ private class ZikprBitmapLoader(
             if (fromData != null) return@future fromData
 
             val fromUri = metadata.artworkUri?.let { loadBitmapSync(it) }
-            fromUri ?: ZikprArtworkProvider.renderIconBitmap(context, R.drawable.ic_zikpr_music)
+            fromUri ?: ZikprArtworkProvider.renderIconBitmap(context, R.drawable.zikpr_logo)
         }
 
     private suspend fun loadBitmapSync(uri: Uri): Bitmap? {
@@ -1540,7 +1540,7 @@ private class ZikprBitmapLoader(
             }
 
             "android.resource" -> {
-                val resId = uri.lastPathSegment?.toIntOrNull() ?: R.drawable.ic_zikpr_music
+                val resId = uri.lastPathSegment?.toIntOrNull() ?: R.drawable.zikpr_logo
                 ZikprArtworkProvider.renderIconBitmap(context, resId)
             }
 

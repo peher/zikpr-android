@@ -63,7 +63,7 @@ class ZikprArtworkProvider : ContentProvider() {
         const val AUTHORITY = "${BuildConfig.APPLICATION_ID}.artwork"
 
         private val ICON_MAP = mapOf(
-            "ic_zikpr_music" to R.drawable.ic_zikpr_music,
+            "ic_zikpr_music" to R.drawable.zikpr_logo,
             "ic_shuffle_mix" to R.drawable.ic_shuffle_mix,
             "ic_album_disc" to R.drawable.ic_album_disc,
             "ic_artist_person" to R.drawable.ic_artist_person,
@@ -158,11 +158,16 @@ class ZikprArtworkProvider : ContentProvider() {
             val size = 256
             val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bmp)
+            val drawable = ContextCompat.getDrawable(context, iconResId)
+            if (iconResId == R.drawable.zikpr_logo) {
+                drawable?.setBounds(0, 0, size, size)
+                drawable?.draw(canvas)
+                return bmp
+            }
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#161B22")
             }
             canvas.drawRoundRect(RectF(0f, 0f, size.toFloat(), size.toFloat()), 48f, 48f, paint)
-            val drawable = ContextCompat.getDrawable(context, iconResId)
             if (drawable != null) {
                 val pad = (size * 0.24f).toInt()
                 drawable.setBounds(pad, pad, size - pad, size - pad)
@@ -173,10 +178,10 @@ class ZikprArtworkProvider : ContentProvider() {
 
         fun ensureIconPng(context: Context, cacheDir: File, iconName: String): File {
             val safeName = if (ICON_MAP.containsKey(iconName)) iconName else "ic_zikpr_music"
-            val file = File(cacheDir, "icon_$safeName.png")
+            val file = File(cacheDir, "icon_v2_$safeName.png")
             if (file.exists() && file.length() > 0L) return file
 
-            val resId = ICON_MAP[safeName] ?: R.drawable.ic_zikpr_music
+            val resId = ICON_MAP[safeName] ?: R.drawable.zikpr_logo
             val bmp = renderIconBitmap(context, resId)
             val tmp = File.createTempFile("ico_", ".tmp", cacheDir)
             FileOutputStream(tmp).use { out ->

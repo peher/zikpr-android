@@ -18,7 +18,7 @@
         android:background="@drawable/widget_art_bg"
         android:contentDescription="@string/app_name"
         android:scaleType="centerCrop"
-        android:src="@drawable/ic_zikpr_music" />
+        android:src="@drawable/zikpr_logo" />
 
     <LinearLayout
         android:id="@+id/widget_info"
